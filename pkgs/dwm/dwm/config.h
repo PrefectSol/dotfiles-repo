@@ -15,12 +15,12 @@ static const int sepwidth          = 2;
 static const char *popups[]        = { "dmenu", "distro-panel" };
 static const char *fonts[]         = { "monospace:size=12" };
 static const char *colors[][3]     = {
-	/*               fg         bg      border     */
-	[SchemeNorm] = { col_fg,    col_bg,  col_sel    },
-	[SchemeSel]  = { col_fgsel, col_sel, col_accent },
-	[SchemeDim]  = { col_dim,   col_bg,  col_sel    },
-	[SchemeSep]  = { col_line,  col_bg,  col_bg     },
-	[SchemeUrg]  = { col_urg,   col_bg,  col_urg    },
+	[SchemeNorm]  = { col_fg,    col_bg,  col_sel    },
+	[SchemeSel]   = { col_fgsel, col_sel, col_accent },
+	[SchemeDim]   = { col_dim,   col_bg,  col_sel    },
+	[SchemeLabel] = { col_label, col_bg,  col_sel    },
+	[SchemeSep]   = { col_line,  col_bg,  col_bg     },
+	[SchemeUrg]   = { col_urg,   col_bg,  col_urg    },
 };
 
 static const char *tags[]    = { "dev", "cmd", "web", "gen", "chat" };
@@ -56,7 +56,6 @@ static const char *voldown[]    = { "distro-volume", "down", NULL };
 static const char *volmute[]    = { "distro-volume", "mute", NULL };
 
 static const Key keys[] = {
-	/* modifier                     key                       function        argument */
 	{ MODKEY,                       XK_space,                 spawn,          {.v = dmenucmd } },
 	{ MODKEY,                       XK_Return,                spawn,          {.v = termcmd } },
 	{ MODKEY,                       XK_v,                     spawn,          {.v = clipcmd } },
@@ -91,7 +90,6 @@ static const Key keys[] = {
 };
 
 static const Button buttons[] = {
-	/* click                event mask      button          function        argument */
 	{ ClkLtSymbol,          0,              Button1,        setlayout,      {0} },
 	{ ClkStatusText,        0,              Button1,        spawn,          {.v = panelcmd } },
 	{ ClkStatusText,        0,              Button3,        spawn,          {.v = panelcmd } },

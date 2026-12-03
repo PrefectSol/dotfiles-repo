@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import os, struct, zlib
+import os, re, struct, zlib
 
 repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 pal = {}
@@ -225,16 +225,17 @@ def hdr(path, body):
 
 
 def suckless():
-    names = [("bg", 0), ("sel", "sel"), ("fg", 7), ("fgsel", 15), ("dim", 8), ("accent", "acc"), ("urg", 1), ("line", "line")]
+    names = [("bg", c(0)), ("sel", c("sel")), ("fg", c(7)), ("fgsel", c(15)), ("dim", c(8)), ("label", mix(8, 7, 0.55)), ("accent", c("acc")), ("urg", c(1)), ("line", c("line"))]
     w = max(len(n) for n, _ in names)
-    hdr("pkgs/dwm/dwm/colors.h", "".join(f'static const char col_{n}[]{" " * (w - len(n))} = "{c(k)}";\n' for n, k in names))
+    hdr("pkgs/dwm/dwm/colors.h", "".join(f'static const char col_{n}[]{" " * (w - len(n))} = "{v}";\n' for n, v in names))
     hdr("pkgs/dmenu/dmenu/colors.h", f"""static const char *colors[SchemeLast][2] = {{
 	[SchemeNorm]   = {{ "{c(7)}", "{c(0)}" }},
 	[SchemeSel]    = {{ "{c(15)}", "{c("sel")}" }},
 	[SchemeOut]    = {{ "{c(0)}", "{c("acc")}" }},
 	[SchemeNormHl] = {{ "{c("acc")}", "{c(0)}" }},
 	[SchemeSelHl]  = {{ "{c("acchl")}", "{c("sel")}" }},
-	[SchemeSep]    = {{ "{c(7)}", "{c(0)}" }},
+	[SchemeSep]    = {{ "{c("sel")}", "{c(0)}" }},
+	[SchemeDim]    = {{ "{mix(8, 7, 0.55)}", "{c(0)}" }},
 }};
 static const char *bordercolor = "{c("acc")}";
 """)
@@ -243,10 +244,43 @@ static const char *bordercolor = "{c("acc")}";
         + f'\n\t[255] = 0,\n\n\t"{c(15)}",\n\t"{c(8)}",\n\t"{c(7)}",\n\t"{c(0)}",\n}};\n')
 
 
+def mix(a, b, t):
+    ra, ga, ba, _ = rgba(a)
+    rb, gb, bb, _ = rgba(b)
+    return "#%02x%02x%02x" % (round(ra + (rb - ra) * t), round(ga + (gb - ga) * t), round(ba + (bb - ba) * t))
+
+
+def firefox():
+    r, g, b, _ = rgba(0)
+    css = f"""@-moz-document url(chrome://browser/content/browser.xhtml) {{
+\t:root {{
+\t\t--d-bg: {c(0)};
+\t\t--d-page: rgba({r}, {g}, {b}, 0.8);
+\t\t--d-hover: {mix(0, "sel", 0.35)};
+\t\t--d-sel: {c("sel")};
+\t\t--d-line: {c("line")};
+\t\t--d-fg: {c(7)};
+\t\t--d-fgsel: {c(15)};
+\t\t--d-dim: {mix(8, 7, 0.65)};
+\t\t--d-acc: {c("acc")};
+\t\t--d-urg: {c(1)};
+\t}}
+}}
+"""
+    hdr("pkgs/distro-desktop/files/share/firefox/palette.css", css)
+    fp = os.path.join(repo, "pkgs/distro-desktop/files/share/firefox/frame.js")
+    with open(fp) as f:
+        js = f.read()
+    js = re.sub(r"(light-dark\(%23ffffff,%23)[0-9a-fA-F]{6}(\))", r"\g<1>" + pal["0"] + r"\g<2>", js)
+    with open(fp, "w") as f:
+        f.write(js)
+
+
 vtrgb()
 grub()
 dunst()
 zathura()
 panel()
 suckless()
+firefox()
 png(os.path.join(repo, "theme/solid.png"), 1, 1, lambda x, y: rgba(0))

@@ -1,15 +1,51 @@
-export ZSH=/usr/share/oh-my-zsh
-ZSH_CUSTOM=$ZSH/custom
-ZSH_CACHE_DIR=${XDG_CACHE_HOME:-$HOME/.cache}/oh-my-zsh
-ZSH_COMPDUMP=$ZSH_CACHE_DIR/zcompdump
-ZSH_THEME=distro
-DISABLE_AUTO_UPDATE=true
-plugins=(git zsh-autosuggestions zsh-syntax-highlighting)
-[[ -d $ZSH_CACHE_DIR ]] || mkdir -p $ZSH_CACHE_DIR
-source $ZSH/oh-my-zsh.sh
-ZSH_THEME_TERM_TITLE_IDLE='[%n@%m] (%~)'
+HISTFILE=$HOME/.zsh_history
+HISTSIZE=10000
+SAVEHIST=10000
+setopt hist_ignore_dups hist_ignore_space share_history extended_history auto_cd prompt_subst
 
-alias ls='ls -a --color=auto'
+ZSH_CACHE_DIR=${XDG_CACHE_HOME:-$HOME/.cache}/zsh
+[[ -d $ZSH_CACHE_DIR ]] || mkdir -p "$ZSH_CACHE_DIR"
+
+autoload -Uz compinit vcs_info add-zsh-hook up-line-or-beginning-search down-line-or-beginning-search
+compinit -d "$ZSH_CACHE_DIR/zcompdump"
+(( $+commands[dircolors] )) && eval "$(dircolors -b)"
+zstyle ':completion:*' menu select
+zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}'
+zstyle ':completion:*' list-colors "${(s.:.)LS_COLORS}"
+
+zle -N up-line-or-beginning-search
+zle -N down-line-or-beginning-search
+bindkey -e
+bindkey '^[[H' beginning-of-line
+bindkey '^[[4~' end-of-line
+bindkey '^[[F' end-of-line
+bindkey '^[[P' delete-char
+bindkey '^[[3~' delete-char
+bindkey '^[[1;5C' forward-word
+bindkey '^[[1;5D' backward-word
+bindkey '^[[Z' reverse-menu-complete
+bindkey '^[[A' up-line-or-beginning-search
+bindkey '^[[B' down-line-or-beginning-search
+[[ -n ${terminfo[kcuu1]:-} ]] && bindkey "${terminfo[kcuu1]}" up-line-or-beginning-search
+[[ -n ${terminfo[kcud1]:-} ]] && bindkey "${terminfo[kcud1]}" down-line-or-beginning-search
+
+zstyle ':vcs_info:*' enable git
+zstyle ':vcs_info:git:*' formats ' %F{blue}[%B%F{white}git://%b%%b%F{blue}]%f'
+zstyle ':vcs_info:git:*' actionformats ' %F{blue}[%B%F{white}git://%b|%a%%b%F{blue}]%f'
+
+_distro_precmd() {
+	vcs_info
+	print -Pn '\e]0;[%n@%m] (%~)\a'
+}
+_distro_preexec() {
+	print -n -- "\e]0;${1//$'\n'/ }\a"
+}
+add-zsh-hook precmd _distro_precmd
+add-zsh-hook preexec _distro_preexec
+
+PROMPT='${CONDA_DEFAULT_ENV:+(${CONDA_DEFAULT_ENV:t}) }%F{blue}[%B%F{white}%n@%m%b%F{blue}]%f %F{blue}(%B%F{white}%~%b%F{blue})%f${vcs_info_msg_0_} %(?.%F{blue}.%F{red})>%f '
+
+alias ls='ls -A --color=auto'
 alias grep='grep --color=auto'
 
 gcc-switch() { command gcc-switch "$@" && rehash }
@@ -35,3 +71,6 @@ if [[ -x /opt/conda/bin/conda ]]; then
 		conda "$@"
 	}
 fi
+
+[[ -r /usr/share/zsh/plugins/zsh-autosuggestions/zsh-autosuggestions.zsh ]] && source /usr/share/zsh/plugins/zsh-autosuggestions/zsh-autosuggestions.zsh
+[[ -r /usr/share/zsh/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]] && source /usr/share/zsh/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh

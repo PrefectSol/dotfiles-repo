@@ -1,3 +1,10 @@
 #!/bin/sh
-touch "$XDG_RUNTIME_DIR/distro-logout"
-pkill -x -u "$(id -u)" dwm
+cmd=$(printf 'logout\nreboot\npoweroff\n' | dmenu -l 3 -W 420 -p powermenu -K l) || exit 0
+case $cmd in
+logout)
+	touch "$XDG_RUNTIME_DIR/distro-logout"
+	pkill -x -u "$(id -u)" dwm
+	;;
+reboot) systemctl reboot ;;
+poweroff) systemctl poweroff ;;
+esac

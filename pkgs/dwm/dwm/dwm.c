@@ -59,7 +59,7 @@
 
 /* enums */
 enum { CurNormal, CurMove, CurN, CurS, CurW, CurE, CurNW, CurNE, CurSW, CurSE, CurLast }; /* cursor */
-enum { SchemeNorm, SchemeSel, SchemeDim, SchemeSep, SchemeUrg }; /* color schemes */
+enum { SchemeNorm, SchemeSel, SchemeDim, SchemeLabel, SchemeSep, SchemeUrg };
 enum { NetSupported, NetWMName, NetWMState, NetWMCheck,
        NetWMFullscreen, NetActiveWindow, NetWMWindowType,
        NetWMWindowTypeDialog, NetClientList, DwmClient, DwmState, DwmTrees, DwmBlocks, NetLast }; /* EWMH atoms */
@@ -766,6 +766,48 @@ exportblocks(Monitor *m)
 }
 
 static int
+drawrun(int x, int scm, const char *s, size_t n)
+{
+	char tmp[128];
+	int w;
+
+	if (!n)
+		return x;
+	if (n >= sizeof tmp)
+		n = sizeof tmp - 1;
+	memcpy(tmp, s, n);
+	tmp[n] = '\0';
+	w = TEXTW(tmp) - lrpad;
+	drw_setscheme(drw, scheme[scm]);
+	return drw_text(drw, x, 0, w, bh, 0, tmp, 0);
+}
+
+static int
+drawseg(int x, const char *s)
+{
+	const char *p, *q;
+
+	if (s[0] >= 'a' && s[0] <= 'z') {
+		for (p = s; *p >= 'a' && *p <= 'z'; p++)
+			;
+		if (*p == ' ') {
+			x = drawrun(x, SchemeLabel, s, p - s);
+			if ((q = strchr(p, '/'))) {
+				x = drawrun(x, SchemeNorm, p, q - p);
+				x = drawrun(x, SchemeLabel, q, 1);
+				return drawrun(x, SchemeNorm, q + 1, strlen(q + 1));
+			}
+			return drawrun(x, SchemeNorm, p, strlen(p));
+		}
+	}
+	if ((p = strstr(s, "  "))) {
+		x = drawrun(x, SchemeNorm, s, p - s);
+		return drawrun(x, SchemeLabel, p, strlen(p));
+	}
+	return drawrun(x, SchemeNorm, s, strlen(s));
+}
+
+static int
 drawstatus(Monitor *m)
 {
 	char buf[sizeof rawstext], *seg[LENGTH(blocks)], *p;
@@ -801,8 +843,7 @@ drawstatus(Monitor *m)
 		blocks[nblocks].x = x;
 		blocks[nblocks].w = TEXTW(seg[i]) - lrpad;
 		blocks[nblocks++].sig = sig[i];
-		drw_setscheme(drw, scheme[SchemeNorm]);
-		x = drw_text(drw, x, 0, TEXTW(seg[i]) - lrpad, bh, 0, seg[i], 0);
+		x = drawseg(x, seg[i]);
 	}
 	exportblocks(m);
 	return w;
@@ -835,7 +876,7 @@ drawbar(Monitor *m)
 		x = drw_text(drw, x, 0, w, bh, (w - TEXTW(t) + lrpad) / 2, t, 0);
 	}
 	w = TEXTW(m->ltsymbol);
-	drw_setscheme(drw, scheme[SchemeDim]);
+	drw_setscheme(drw, scheme[SchemeLabel]);
 	x = drw_text(drw, x, 0, w, bh, lrpad / 2, m->ltsymbol, 0);
 	end = m->barw - tw;
 	if (m == selmon && m->sel && end > x) {

@@ -1,13 +1,9 @@
 @-moz-document url(chrome://browser/content/browser.xhtml) {
 	:root {
-		--d-bg: #15161e;
-		--d-page: rgba(21, 22, 30, 0.8);
-		--d-hover: #1d1e27;
-		--d-sel: #2d2f3b;
-		--d-fg: #c8d3f5;
-		--d-dim: #a6b0d8;
-		--d-acc: #82aaff;
 		--d-side: clamp(150px, 15%, 240px);
+		--d-side-min: 44px;
+		--d-offset: var(--d-side-min);
+		--sidebar-expanded-launcher-width: 100%;
 		--border-radius-small: 0px !important;
 		--border-radius-medium: 0px !important;
 		--border-radius-large: 0px !important;
@@ -71,11 +67,11 @@
 		border-radius: 0 !important;
 	}
 	#sidebar-launcher-splitter {
-		width: 1px !important;
-		min-width: 1px !important;
+		width: 2px !important;
+		min-width: 2px !important;
 		margin: 0 !important;
 		border: none !important;
-		background: var(--d-sel) !important;
+		background: var(--d-line) !important;
 	}
 
 	.titlebar-buttonbox-container, .titlebar-spacer, #PersonalToolbar,
@@ -89,9 +85,33 @@
 	}
 
 	#sidebar-container {
+		width: var(--d-side-min) !important;
+		min-width: var(--d-side-min) !important;
+		max-width: var(--d-side-min) !important;
+		background: var(--d-bg) !important;
+		background-image: none !important;
+	}
+	#sidebar-container[sidebar-launcher-expanded] {
 		width: var(--d-side) !important;
 		min-width: var(--d-side) !important;
 		max-width: var(--d-side) !important;
+		border-inline-end: 2px solid var(--d-line) !important;
+	}
+	:root[sidebar-expand-on-hover]:not([distro-sidebar-hidden]) #tabbrowser-tabbox[sidebar-launcher-expanded] {
+		margin-inline-start: var(--d-side-min) !important;
+	}
+	:root:not([sidebar-expand-on-hover]):not([distro-sidebar-hidden]):has(#sidebar-container[sidebar-launcher-expanded]) {
+		--d-offset: var(--d-side);
+	}
+	:root[distro-sidebar-hidden] {
+		--d-offset: 0px;
+	}
+	:root[distro-sidebar-hidden] #sidebar-container,
+	:root[distro-sidebar-hidden] #sidebar-launcher-splitter {
+		display: none !important;
+	}
+	:root[distro-sidebar-hidden] #tabbrowser-tabbox {
+		margin-inline-start: 0 !important;
 	}
 	#nav-bar {
 		position: relative !important;
@@ -106,8 +126,8 @@
 	#urlbar-container {
 		position: absolute !important;
 		inset-block: 0 !important;
-		inset-inline-start: max(calc(var(--d-side) + 9px), calc(50% + var(--d-side) / 2 - 400px)) !important;
-		inset-inline-end: max(120px, calc(50% - var(--d-side) / 2 - 400px)) !important;
+		inset-inline-start: max(120px, calc(var(--d-offset) + 9px), calc(50% + var(--d-offset) / 2 - 400px)) !important;
+		inset-inline-end: max(120px, calc(50% - var(--d-offset) / 2 - 400px)) !important;
 		width: auto !important;
 		max-width: none !important;
 		min-width: 0 !important;
@@ -120,7 +140,7 @@
 		width: 100% !important;
 	}
 	#urlbar {
-		--urlbar-background-color: var(--d-bg) !important;
+		--urlbar-background-color: var(--d-hover) !important;
 		--urlbar-background-color-focus: var(--d-bg) !important;
 		--urlbar-border-radius: 0px !important;
 		--urlbar-inner-border-radius: 0px !important;
@@ -131,9 +151,18 @@
 		--urlbar-input-growth-open-inline: 0px !important;
 		--urlbar-input-growth-open-block: 0px !important;
 		--urlbar-background-box-shadow-open: none !important;
-		--urlbar-background-border: 1px solid transparent !important;
-		--urlbar-background-border-open: 1px solid var(--d-acc) !important;
-		--urlbar-background-border-focused: 1px solid var(--d-acc) !important;
+		--urlbar-background-border: 2px solid var(--d-line) !important;
+		--urlbar-background-border-open: 2px solid var(--d-acc) !important;
+		--urlbar-background-border-focused: 2px solid var(--d-acc) !important;
+	}
+	#urlbar-background {
+		border: 2px solid var(--d-line) !important;
+		background: var(--d-hover) !important;
+		transition: border-color 80ms ease-out, background-color 80ms ease-out !important;
+	}
+	#urlbar:is([focused], [open]) > #urlbar-background {
+		border-color: var(--d-acc) !important;
+		background: var(--d-bg) !important;
 	}
 	#urlbar:not([focused]) #urlbar-input {
 		text-align: center !important;
@@ -144,7 +173,7 @@
 	}
 	.urlbarView {
 		background: var(--d-bg) !important;
-		border: 1px solid var(--d-acc) !important;
+		border: 2px solid var(--d-acc) !important;
 		border-top: none !important;
 		box-shadow: none !important;
 		margin-inline: 0 !important;
@@ -152,12 +181,15 @@
 	.urlbarView-row-inner, .urlbarView-favicon, .urlbarView-action {
 		border-radius: 0 !important;
 	}
+	.urlbarView-row-inner {
+		transition: background-color 60ms ease-out !important;
+	}
 	.urlbarView-row:not([selected]):hover > .urlbarView-row-inner {
 		background: var(--d-hover) !important;
 	}
 	.urlbarView-row[selected] > .urlbarView-row-inner {
 		background: var(--d-sel) !important;
-		color: #ffffff !important;
+		color: var(--d-fgsel) !important;
 		box-shadow: inset 2px 0 0 var(--d-acc) !important;
 	}
 	.urlbarView-row[selected] .urlbarView-action, .urlbarView-row[selected] .urlbarView-url {
@@ -171,14 +203,17 @@
 	#tabbrowser-tabs .tabbrowser-tab {
 		padding: 0 !important;
 		margin: 0 !important;
+		width: 100% !important;
 		min-height: 36px !important;
 	}
 	.tabbrowser-tab .tab-background {
+		width: 100% !important;
 		margin: 0 !important;
 		border-radius: 0 !important;
 		box-shadow: none !important;
 		outline: none !important;
 		background: transparent !important;
+		transition: background-color 70ms ease-out !important;
 	}
 	.tabbrowser-tab:hover .tab-background {
 		background: var(--d-hover) !important;
@@ -191,17 +226,22 @@
 		min-height: 36px !important;
 		padding-inline: 14px 8px !important;
 		gap: 10px !important;
+		justify-content: flex-start !important;
+	}
+	.tabbrowser-tab .tab-icon-image {
+		margin-inline: 0 !important;
 	}
 	.tabbrowser-tab .tab-label {
 		font-family: monospace !important;
 		font-size: 15px !important;
 		color: var(--d-dim) !important;
+		transition: color 70ms ease-out !important;
 	}
 	.tabbrowser-tab:hover .tab-label {
 		color: var(--d-fg) !important;
 	}
 	.tabbrowser-tab[selected] .tab-label {
-		color: #ffffff !important;
+		color: var(--d-fgsel) !important;
 	}
 	.tabbrowser-tab .tab-close-button {
 		visibility: hidden !important;
@@ -210,19 +250,28 @@
 		height: 20px !important;
 		padding: 4px !important;
 	}
+	#tabbrowser-tabs:not([expanded]) .tab-close-button {
+		display: none !important;
+	}
 	.tabbrowser-tab:hover .tab-close-button {
 		visibility: visible !important;
 	}
 	.tabbrowser-tab .tab-close-button:hover {
-		background: #ff757f !important;
+		background: var(--d-urg) !important;
 		color: var(--d-bg) !important;
 	}
 	#tabs-newtab-button, #vertical-tabs-newtab-button {
+		width: 100% !important;
+		justify-content: flex-start !important;
 		margin: 0 !important;
 		padding-block: 0 !important;
 		padding-inline: 14px 8px !important;
 		min-height: 36px !important;
 		border-radius: 0 !important;
+		transition: background-color 70ms ease-out !important;
+	}
+	#tabbrowser-tabs:not([expanded]) :is(#tabs-newtab-button, #vertical-tabs-newtab-button) > .toolbarbutton-text {
+		display: none !important;
 	}
 	#tabs-newtab-button > .toolbarbutton-icon, #vertical-tabs-newtab-button > .toolbarbutton-icon {
 		margin: 0 !important;
@@ -248,7 +297,7 @@
 	}
 	menupopup::part(content), panel::part(content) {
 		border-radius: 0 !important;
-		border: 1px solid var(--d-acc) !important;
+		border: 2px solid var(--d-acc) !important;
 		background: var(--d-bg) !important;
 		box-shadow: none !important;
 	}

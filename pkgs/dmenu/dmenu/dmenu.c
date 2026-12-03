@@ -30,7 +30,7 @@
 #define TEXTW(X)              (drw_fontset_getwidth(drw, (X)) + lrpad)
 
 /* enums */
-enum { SchemeNorm, SchemeSel, SchemeOut, SchemeNormHl, SchemeSelHl, SchemeSep, SchemeLast }; /* color schemes */
+enum { SchemeNorm, SchemeSel, SchemeOut, SchemeNormHl, SchemeSelHl, SchemeSep, SchemeDim, SchemeLast };
 
 struct item {
 	char *text;
@@ -42,14 +42,14 @@ struct item {
 
 static char text[BUFSIZ] = "";
 static char *embed;
-static int bh, mw, mh;
+static int bh, mw, mh, pad, sep;
 static int inputw = 0, promptw;
 static int lrpad; /* sum of left and right padding */
 static size_t cursor;
 static struct item *items = NULL;
 static struct item *matches, *matchend;
 static struct item *prev, *curr, *next, *sel;
-static int mon = -1, screen, preview;
+static int mon = -1, screen, preview, reqw;
 static KeySym togglekey = NoSymbol;
 static const char *delcmd;
 
@@ -205,6 +205,10 @@ drawitem(struct item *item, int x, int y, int w)
 	else
 		drw_setscheme(drw, scheme[SchemeNorm]);
 	r = drw_text(drw, x, y, w, bh, lrpad / 2, item->text, 0);
+	if (item == sel) {
+		drw_setscheme(drw, scheme[SchemeNormHl]);
+		drw_rect(drw, x, y, 3, bh, 1, 0);
+	}
 	drawhighlights(item, x, y, w);
 	return r;
 }
@@ -212,17 +216,17 @@ drawitem(struct item *item, int x, int y, int w)
 static int
 previeww(void)
 {
-	return (int)(mw * previewfrac);
+	return (int)((mw - 2 * pad) * previewfrac);
 }
 
 static void
 drawtextfile(const char *path, int x, int y, int w, int h)
 {
-	char line[1024], *p;
+	char line[1024], seg[1024], *p, *q;
 	FILE *fp;
-	int row = 0, n = h / bh;
+	int row = 0, n = h / bh, maxw = w - lrpad;
 
-	if (!(fp = fopen(path, "r")))
+	if (maxw <= 0 || !(fp = fopen(path, "r")))
 		return;
 	drw_setscheme(drw, scheme[SchemeNorm]);
 	while (row < n && fgets(line, sizeof(line), fp)) {
@@ -232,7 +236,33 @@ drawtextfile(const char *path, int x, int y, int w, int h)
 		for (p = line; *p; p++)
 			if ((unsigned char)*p < ' ')
 				*p = ' ';
-		drw_text(drw, x, y + row++ * bh, w, bh, lrpad / 2, line, 0);
+		if (!*line) {
+			row++;
+			continue;
+		}
+		for (p = line; *p && row < n; ) {
+			size_t len = 0, next;
+
+			for (q = p; *q; ) {
+				const char *s = q;
+				nextcp(&s);
+				next = (size_t)(s - p);
+				if (next >= sizeof seg)
+					break;
+				memcpy(seg, p, next);
+				seg[next] = '\0';
+				if (len && (int)drw_fontset_getwidth(drw, seg) > maxw)
+					break;
+				len = next;
+				q = (char *)s;
+			}
+			if (!len)
+				break;
+			memcpy(seg, p, len);
+			seg[len] = '\0';
+			drw_text(drw, x, y + row++ * bh, w, bh, lrpad / 2, seg, 0);
+			p += len;
+		}
 	}
 	fclose(fp);
 }
@@ -283,7 +313,7 @@ static void
 drawpreview(int x, int y, int w, int h)
 {
 	const char *ext;
-	int pad = lrpad / 2;
+	int p = pad / 2;
 
 	drw_setscheme(drw, scheme[SchemeSep]);
 	drw_rect(drw, x, y, 1, h, 1, 0);
@@ -291,9 +321,9 @@ drawpreview(int x, int y, int w, int h)
 		return;
 	ext = strrchr(sel->path, '.');
 	if (ext && (!strcmp(ext, ".png") || !strcmp(ext, ".jpg") || !strcmp(ext, ".jpeg")))
-		drawimage(sel->path, x + 1 + pad, y + pad, w - 1 - 2 * pad, h - 2 * pad);
+		drawimage(sel->path, x + 1 + p, y + p, w - 1 - p, h - 2 * p);
 	else
-		drawtextfile(sel->path, x + 1 + pad, y, w - 1 - 2 * pad, h);
+		drawtextfile(sel->path, x + 1 + p, y, w - 1 - p, h);
 }
 
 static void
@@ -301,48 +331,55 @@ drawmenu(void)
 {
 	unsigned int curpos;
 	struct item *item;
-	int x = 0, y = 0, w;
+	int x = pad, y = pad, iw = mw - 2 * pad, w, prw = 0, gw, ly;
 
 	drw_setscheme(drw, scheme[SchemeNorm]);
 	drw_rect(drw, 0, 0, mw, mh, 1, 1);
 
 	if (prompt && *prompt) {
-		drw_setscheme(drw, scheme[SchemeSel]);
-		x = drw_text(drw, x, 0, promptw, bh, lrpad / 2, prompt, 0);
+		prw = drw_fontset_getwidth(drw, prompt);
+		drw_setscheme(drw, scheme[SchemeDim]);
+		drw_text(drw, mw - pad - prw, y, prw, bh, 0, prompt, 0);
 	}
-	/* draw input field */
-	w = (lines > 0 || !matches) ? mw - x : inputw;
+	gw = drw_fontset_getwidth(drw, "> ");
+	drw_setscheme(drw, scheme[SchemeNormHl]);
+	drw_text(drw, x, y, gw, bh, 0, "> ", 0);
+	x += gw;
+	w = iw - gw - (prw ? prw + pad : 0);
+	if (w < 0)
+		w = 0;
 	drw_setscheme(drw, scheme[SchemeNorm]);
-	drw_text(drw, x, 0, w, bh, lrpad / 2, text, 0);
+	drw_text(drw, x, y, w, bh, 0, text, 0);
 
 	curpos = TEXTW(text) - TEXTW(&text[cursor]);
-	if ((curpos += lrpad / 2 - 1) < w) {
-		drw_setscheme(drw, scheme[SchemeNorm]);
-		drw_rect(drw, x + curpos, (bh - drw->fonts->h) / 2 + 2, 2, drw->fonts->h - 4, 1, 0);
+	if ((int)curpos < w) {
+		drw_setscheme(drw, scheme[SchemeNormHl]);
+		drw_rect(drw, x + curpos, y + (bh - drw->fonts->h) / 2 + 2, 2, drw->fonts->h - 4, 1, 0);
 	}
 
 	if (lines > 0) {
-		/* draw vertical list */
-		w = preview ? mw - x - previeww() : mw - x;
-		for (item = curr; item != next; item = item->right)
-			drawitem(item, x, y += bh, w);
+		drw_setscheme(drw, scheme[SchemeSep]);
+		drw_rect(drw, pad, y + bh + sep / 2, iw, 1, 1, 0);
+		ly = y + bh + sep;
+		w = preview ? iw - previeww() - pad / 2 : iw;
+		for (item = curr; item != next; item = item->right, ly += bh)
+			drawitem(item, pad, ly, w);
 		if (preview)
-			drawpreview(x + w, bh, mw - x - w, lines * bh);
+			drawpreview(pad + w + pad / 2, y + bh + sep, previeww(), lines * bh);
 	} else if (matches) {
-		/* draw horizontal list */
 		x += inputw;
 		w = TEXTW("<");
 		if (curr->left) {
 			drw_setscheme(drw, scheme[SchemeNorm]);
-			drw_text(drw, x, 0, w, bh, lrpad / 2, "<", 0);
+			drw_text(drw, x, y, w, bh, lrpad / 2, "<", 0);
 		}
 		x += w;
 		for (item = curr; item != next; item = item->right)
-			x = drawitem(item, x, 0, textw_clamp(item->text, mw - x - TEXTW(">")));
+			x = drawitem(item, x, y, textw_clamp(item->text, mw - pad - x - TEXTW(">")));
 		if (next) {
 			w = TEXTW(">");
 			drw_setscheme(drw, scheme[SchemeNorm]);
-			drw_text(drw, mw - w, 0, w, bh, lrpad / 2, ">", 0);
+			drw_text(drw, mw - pad - w, y, w, bh, lrpad / 2, ">", 0);
 		}
 	}
 	drw_map(drw, win, 0, 0, mw, mh);
@@ -917,10 +954,11 @@ setup(void)
 	clip = XInternAtom(dpy, "CLIPBOARD",   False);
 	utf8 = XInternAtom(dpy, "UTF8_STRING", False);
 
-	/* calculate menu geometry */
 	bh = drw->fonts->h + barpad;
+	pad = 2 * drw_fontset_getwidth(drw, "0");
+	sep = bh / 2;
 	lines = MAX(lines, 0);
-	mh = (lines + 1) * bh;
+	mh = 2 * pad + bh + (lines > 0 ? sep + lines * bh : 0);
 #ifdef XINERAMA
 	i = 0;
 	if (parentwin == root && (info = XineramaQueryScreens(dpy, &n))) {
@@ -947,9 +985,12 @@ setup(void)
 				if (INTERSECT(x, y, 1, 1, info[i]) != 0)
 					break;
 
-		x = info[i].x_org + gap;
-		y = info[i].y_org + (topbar ? gap : info[i].height - mh - gap - 2 * border);
-		mw = info[i].width - 2 * gap - 2 * border;
+		int sw = info[i].width, sh = info[i].height;
+		int ox = info[i].x_org, oy = info[i].y_org;
+
+		mw = MIN(sw - 2 * gap - 2 * border, reqw > 0 ? reqw : maxwidth);
+		x = ox + gap;
+		y = oy + (topbar ? bh + 2 * gap : sh - mh - gap - 2 * border);
 		XFree(info);
 	} else
 #endif
@@ -957,11 +998,10 @@ setup(void)
 		if (!XGetWindowAttributes(dpy, parentwin, &wa))
 			die("could not get embedding window attributes: 0x%lx",
 			    parentwin);
+		mw = MIN(wa.width - 2 * gap - 2 * border, reqw > 0 ? reqw : maxwidth);
 		x = gap;
-		y = topbar ? gap : wa.height - mh - gap - 2 * border;
-		mw = wa.width - 2 * gap - 2 * border;
+		y = topbar ? bh + 2 * gap : wa.height - mh - gap - 2 * border;
 	}
-	mw = MIN(mw, maxwidth);
 	promptw = (prompt && *prompt) ? MAX(TEXTW(prompt), (int)(promptchars * drw_fontset_getwidth(drw, "0")) + lrpad) : 0;
 	inputw = mw / 3; /* input width: ~33% of monitor width */
 	match();
@@ -1052,6 +1092,8 @@ main(int argc, char *argv[])
 			embed = argv[++i];
 		else if (!strcmp(argv[i], "-K"))
 			togglekey = XStringToKeysym(argv[++i]);
+		else if (!strcmp(argv[i], "-W"))
+			reqw = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "-d"))
 			delcmd = argv[++i];
 		else

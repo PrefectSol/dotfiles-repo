@@ -36,14 +36,12 @@ wireplumber
 
 # x11
 xorg-server
-xorg-xinit
 xorg-xrandr
 xorg-xsetroot
 xorg-xset
 xorg-xprop
 xorg-xinput
 mesa
-xterm
 
 # fonts
 ttf-jetbrains-mono

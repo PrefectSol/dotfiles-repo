@@ -1,10 +1,10 @@
 pkgname=distro-panel
 pkgver=0.1
-pkgrel=41
+pkgrel=43
 pkgdesc='Popup panel for the dwm bar'
 arch=(x86_64)
 license=(MIT)
-depends=(libx11 libxft libxinerama libxtst fontconfig wireplumber)
+depends=(libx11 libxft libxinerama libxtst fontconfig wireplumber udisks2)
 
 prepare() {
   rm -rf panel

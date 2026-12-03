@@ -1,0 +1,14 @@
+@-moz-document url(chrome://browser/content/browser.xhtml) {
+	:root {
+		--d-bg: #15161e;
+		--d-page: rgba(21, 22, 30, 0.8);
+		--d-hover: #1d1f28;
+		--d-sel: #2d2f3b;
+		--d-line: #32343f;
+		--d-fg: #c8d3f5;
+		--d-fgsel: #e0e6ff;
+		--d-dim: #a8b0ca;
+		--d-acc: #82aaff;
+		--d-urg: #ff757f;
+	}
+}

@@ -117,7 +117,7 @@ main(int argc, char *argv[])
 	FILE *fp;
 
 	if (!strcmp(what, "mem")) {
-		printf("mem: %3d%%\n", mem());
+		printf("mem %3d%%\n", mem());
 		return 0;
 	}
 	snprintf(path, sizeof(path), "%s/sb-sys-%s", dir ? dir : "/tmp", what);
@@ -136,7 +136,7 @@ main(int argc, char *argv[])
 	if (!strcmp(what, "cpu")) {
 		if (have && a > pa && b >= pb)
 			pct = (int)(100 * (1.0 - (double)(b - pb) / (a - pa)) + 0.5);
-		printf("cpu: %3d%%\n", pct < 0 ? 0 : pct > 100 ? 100 : pct);
+		printf("cpu %3d%%\n", pct < 0 ? 0 : pct > 100 ? 100 : pct);
 		return 0;
 	}
 	dt = t - pt;
@@ -144,6 +144,6 @@ main(int argc, char *argv[])
 		pa = a, pb = b, dt = 1;
 	human(down, sizeof(down), (a - pa) / dt);
 	human(up, sizeof(up), (b - pb) / dt);
-	printf("net: %5s/%5s\n", down, up);
+	printf("net %5s/%-5s\n", down, up);
 	return 0;
 }

@@ -7,11 +7,13 @@
 #include <X11/extensions/Xinerama.h>
 #include <X11/extensions/XTest.h>
 #include <arpa/inet.h>
+#include <ctype.h>
 #include <dirent.h>
 #include <fcntl.h>
 #include <ifaddrs.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <pwd.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,7 +36,8 @@
 
 enum { CBg, CSel, CFg, CFgSel, CDim, CAccent, CHead, COk, CErr, CWarn, CMag, CLast };
 enum { RTabs, RCal, RLang, RCaps, ROut, RVol, RIn, RMic, RApp };
-enum { PVitals, PSound, PDatesys, PLast };
+#define RDev (RApp + 12)
+enum { PVitals, PSound, PDatesys, PDevices, PLast };
 
 typedef struct {
 	int x, y, w, h;
@@ -93,10 +96,19 @@ typedef struct {
 	Rect label, bar;
 } Stream;
 
+typedef struct {
+	char dev[64], name[64], size[16], fstype[16], target[128], mnt[128];
+	int mounted, busy;
+	Rect row, act;
+} Device;
+
 static Node sinks[8], sources[8];
 static int nsinks, nsources;
 static Stream streams[12];
 static int nstreams;
+static Device devs[16];
+static int ndevs;
+static char busydev[64];
 static Audio *dragaudio;
 static int dragid = -1;
 static char gpuname[96];
@@ -106,7 +118,8 @@ static int gpuutil = -1, gpumemused, gpumemtotal, gputemp, gpuclock, gpuclockmax
 typedef struct {
 	Node sinks[8], sources[8];
 	Stream streams[12];
-	int nsinks, nsources, nstreams;
+	Device devs[16];
+	int nsinks, nsources, nstreams, ndevs;
 	Audio sink, source;
 	char gpuname[96];
 	int gpuutil, gpumemused, gpumemtotal, gputemp, gpuclock, gpuclockmax;
@@ -384,11 +397,104 @@ audioread(Audio *a)
 }
 
 static void
+unescape(char *dst, size_t n, const char *s)
+{
+	size_t i = 0;
+	unsigned v;
+
+	while (*s && i + 1 < n) {
+		if (s[0] == '\\' && s[1] == 'x' && isxdigit((unsigned char)s[2]) && isxdigit((unsigned char)s[3])) {
+			sscanf(s + 2, "%2x", &v);
+			dst[i++] = (char)v;
+			s += 4;
+		} else {
+			dst[i++] = *s++;
+		}
+	}
+	dst[i] = '\0';
+}
+
+static int
+syspart(const char *pt)
+{
+	static const char *skip[] = {
+		"c12a7328-f81f-11d2-ba4b-00a0c93ec93b",
+		"e3c9e316-0b5c-4db8-817d-f92df00215ae",
+		"de94bba4-06d1-4240-a16a-bfd50179d6ac",
+	};
+	size_t i;
+
+	for (i = 0; i < sizeof(skip) / sizeof(*skip); i++)
+		if (!strcasecmp(pt, skip[i]))
+			return 1;
+	return 0;
+}
+
+static int
+sysmount(const char *m)
+{
+	return !strcmp(m, "/") || !strcmp(m, "/boot") || !strcmp(m, "/boot/efi") ||
+	       !strcmp(m, "/efi") || !strcmp(m, "/home") || !strcmp(m, "[SWAP]");
+}
+
+static void
+devread(Poll *d)
+{
+	char line[512], *f[7], *p, *q, lbl[64], mnt[128];
+	const char *user = getenv("USER"), *base, *id;
+	struct passwd *pw;
+	FILE *fp;
+	int i;
+
+	if (!user || !*user)
+		user = (pw = getpwuid(getuid())) ? pw->pw_name : "user";
+	d->ndevs = 0;
+	if (!(fp = popen("lsblk -rnpo NAME,SIZE,FSTYPE,LABEL,UUID,MOUNTPOINT,PARTTYPE 2>/dev/null", "r")))
+		return;
+	while (fgets(line, sizeof(line), fp) && d->ndevs < (int)(sizeof(d->devs) / sizeof(d->devs[0]))) {
+		line[strcspn(line, "\n")] = '\0';
+		p = line;
+		for (i = 0; i < 6; i++) {
+			f[i] = p;
+			if ((q = strchr(p, ' '))) {
+				*q = '\0';
+				p = q + 1;
+			} else {
+				p += strlen(p);
+			}
+		}
+		f[6] = p;
+		if (!f[0][0] || !f[2][0] || !strcmp(f[2], "swap") ||
+		    !strcmp(f[2], "linux_raid_member") || !strcmp(f[2], "LVM2_member") ||
+		    syspart(f[6]))
+			continue;
+		unescape(lbl, sizeof(lbl), f[3]);
+		unescape(mnt, sizeof(mnt), f[5]);
+		if (mnt[0] && sysmount(mnt))
+			continue;
+		Device *dv = &d->devs[d->ndevs++];
+		memset(dv, 0, sizeof(*dv));
+		snprintf(dv->dev, sizeof(dv->dev), "%s", f[0]);
+		base = strrchr(f[0], '/');
+		base = base ? base + 1 : f[0];
+		snprintf(dv->name, sizeof(dv->name), "%s", base);
+		snprintf(dv->size, sizeof(dv->size), "%s", f[1]);
+		snprintf(dv->fstype, sizeof(dv->fstype), "%s", f[2]);
+		snprintf(dv->mnt, sizeof(dv->mnt), "%s", mnt);
+		dv->mounted = mnt[0] != '\0';
+		id = lbl[0] ? lbl : f[4][0] ? f[4] : base;
+		snprintf(dv->target, sizeof(dv->target), "/run/media/%s/%s", user, id);
+	}
+	pclose(fp);
+}
+
+static void
 pollonce(Poll *d, int gpu)
 {
 	audioread(&d->sink);
 	audioread(&d->source);
 	audiostatus(d);
+	devread(d);
 	if (gpu)
 		gpuread(d);
 }
@@ -446,9 +552,18 @@ publish(void)
 		memcpy(sinks, ready.sinks, sizeof(sinks));
 		memcpy(sources, ready.sources, sizeof(sources));
 		memcpy(streams, ready.streams, sizeof(streams));
+		memcpy(devs, ready.devs, sizeof(devs));
 		nsinks = ready.nsinks;
 		nsources = ready.nsources;
 		nstreams = ready.nstreams;
+		ndevs = ready.ndevs;
+		if (busydev[0]) {
+			int i;
+
+			for (i = 0; i < ndevs; i++)
+				if (!strcmp(devs[i].dev, busydev))
+					devs[i].busy = 1;
+		}
 		sink.vol = ready.sink.vol;
 		sink.muted = ready.sink.muted;
 		sink.valid = ready.sink.valid;
@@ -647,7 +762,7 @@ drawheader(int *y)
 static void
 drawtabs(int *y)
 {
-	static const char *names[] = { "vitals", "sound", "datesys" };
+	static const char *names[] = { "vitals", "sound", "datesys", "devices" };
 	char s[16];
 	int i, w, x = W - pad - cw;
 
@@ -1160,6 +1275,48 @@ layoutsys(int y)
 	return y + pad - lh / 2;
 }
 
+static void
+drawdevices(int *y)
+{
+	char name[64], meta[48], path[160];
+	const char *act;
+	int i, actw, ac, maxw, nw;
+
+	text(pad, *y, CHead, "devices");
+	*y += lh;
+	if (!ndevs) {
+		text(pad, *y, CDim, "none");
+		*y += lh;
+		return;
+	}
+	for (i = 0; i < ndevs; i++) {
+		Device *d = &devs[i];
+
+		if (i)
+			*y += lh / 2;
+		mark(*y, RDev + i);
+		act = d->busy ? "[...]" : d->mounted ? "[unmount]" : "[mount]";
+		ac = d->busy ? CDim : d->mounted ? CErr : CAccent;
+		actw = textw(act);
+		maxw = W - 2 * pad - actw - 2 * cw;
+		snprintf(meta, sizeof(meta), "  %s %s", d->size, d->fstype);
+		snprintf(name, sizeof(name) - 4, "%s", d->name);
+		fit(name, maxw - textw(meta) > 6 * cw ? maxw - textw(meta) : maxw);
+		text(pad, *y, RDev + i == sel ? CFgSel : CFg, name);
+		nw = textw(name);
+		if (nw + textw(meta) <= maxw)
+			text(pad + nw, *y, CDim, meta);
+		textr(W - pad, *y, ac, act);
+		d->act = (Rect){ W - pad - actw - cw, *y, actw + 2 * cw, lh };
+		text(pad + cw, *y + lh, CDim, d->mounted ? "mounted" : "target");
+		snprintf(path, sizeof(path) - 4, "%s", d->mounted ? d->mnt : d->target);
+		fit(path, W - 2 * pad - 10 * cw);
+		text(pad + 10 * cw, *y + lh, d->mounted ? COk : CDim, path);
+		d->row = (Rect){ 0, *y, W, 2 * lh };
+		*y += 2 * lh;
+	}
+}
+
 static int
 rowok(int r)
 {
@@ -1167,15 +1324,17 @@ rowok(int r)
 		return 1;
 	if (page == PDatesys)
 		return r >= RCal && r <= RCaps;
+	if (page == PDevices)
+		return r >= RDev && r < RDev + ndevs;
 	return page == PSound && r >= ROut && r < RApp + nstreams;
 }
 
 static void
 nextrow(int dir)
 {
-	int r;
+	int r, maxr = page == PDevices ? RDev + ndevs : RApp + nstreams;
 
-	for (r = sel + dir; r >= RTabs && r < RApp + nstreams; r += dir)
+	for (r = sel + dir; r >= RTabs && r < maxr; r += dir)
 		if (rowok(r)) {
 			sel = r;
 			return;
@@ -1189,12 +1348,16 @@ layout(void)
 
 	if (page == PSound && sel >= RApp + nstreams)
 		sel = RApp + nstreams - 1;
+	if (page == PDevices && sel >= RDev + ndevs)
+		sel = ndevs ? RDev + ndevs - 1 : RTabs;
 	if (!rowok(sel))
 		sel = RTabs;
 	drawtabs(&y);
 	if (page == PVitals)
 		return layoutsys(y);
-	if (page == PSound) {
+	if (page == PDevices) {
+		drawdevices(&y);
+	} else if (page == PSound) {
 		drawpicker(&y, sinks, nsinks, "output", ROut, &psink);
 		drawaudio(&y, &sink, "volume", RVol);
 		drawpicker(&y, sources, nsources, "input", RIn, &psource);
@@ -1335,12 +1498,87 @@ setcaps(int on)
 	XSync(dpy, False);
 }
 
+typedef struct {
+	char dev[64];
+	int unmount;
+} DevJob;
+
+static void *
+devworker(void *arg)
+{
+	DevJob *job = arg;
+	pid_t pid;
+	int st;
+
+	if ((pid = fork()) == 0) {
+		int fd = open("/dev/null", O_WRONLY);
+
+		if (fd >= 0) {
+			dup2(fd, 1);
+			dup2(fd, 2);
+			close(fd);
+		}
+		execlp("udisksctl", "udisksctl", job->unmount ? "unmount" : "mount",
+		       "--no-user-interaction", "-b", job->dev, (char *)NULL);
+		_exit(1);
+	}
+	if (pid > 0)
+		waitpid(pid, &st, 0);
+	pthread_mutex_lock(&plock);
+	if (!strcmp(busydev, job->dev))
+		busydev[0] = '\0';
+	pthread_mutex_unlock(&plock);
+	free(job);
+	kick();
+	return NULL;
+}
+
+static void
+devtoggle(int idx)
+{
+	DevJob *job;
+	pthread_t th;
+
+	if (idx < 0 || idx >= ndevs || devs[idx].busy)
+		return;
+	pthread_mutex_lock(&plock);
+	if (busydev[0]) {
+		pthread_mutex_unlock(&plock);
+		return;
+	}
+	snprintf(busydev, sizeof(busydev), "%s", devs[idx].dev);
+	pthread_mutex_unlock(&plock);
+	devs[idx].busy = 1;
+	if (!(job = malloc(sizeof(*job)))) {
+		pthread_mutex_lock(&plock);
+		busydev[0] = '\0';
+		pthread_mutex_unlock(&plock);
+		devs[idx].busy = 0;
+		return;
+	}
+	snprintf(job->dev, sizeof(job->dev), "%s", devs[idx].dev);
+	job->unmount = devs[idx].mounted;
+	if (pthread_create(&th, NULL, devworker, job) == 0) {
+		pthread_detach(th);
+	} else {
+		free(job);
+		pthread_mutex_lock(&plock);
+		busydev[0] = '\0';
+		pthread_mutex_unlock(&plock);
+		devs[idx].busy = 0;
+	}
+}
+
 static void
 adjust(int delta)
 {
 	const char *arg = delta > 0 ? "5%+" : "5%-";
 	int c, g = kbstate(&c);
 
+	if (sel >= RDev && sel < RDev + ndevs) {
+		devtoggle(sel - RDev);
+		return;
+	}
 	switch (sel) {
 	case RTabs:
 		setpage(page + delta);
@@ -1375,7 +1613,7 @@ adjust(int delta)
 static void
 mute(void)
 {
-	if (sel < ROut)
+	if (page != PSound || sel < ROut)
 		return;
 	if (sel < RApp) {
 		togglemute(sel >= RIn ? &source : &sink);
@@ -1511,6 +1749,16 @@ buttonpress(XButtonEvent *e)
 	}
 	if (page == PVitals)
 		return;
+	if (page == PDevices) {
+		for (i = 0; i < ndevs; i++)
+			if (inrect(devs[i].row, x, y)) {
+				sel = RDev + i;
+				if (b == Button1)
+					devtoggle(i);
+				return;
+			}
+		return;
+	}
 	if (page == PSound) {
 		if (audioclick(&sink, RVol, b, x, y) || audioclick(&source, RMic, b, x, y) || streamclick(b, x, y))
 			return;
@@ -1632,6 +1880,11 @@ keypress(XKeyEvent *e)
 	case XK_Down:
 	case XK_j:
 		nextrow(1);
+		break;
+	case XK_Return:
+	case XK_space:
+		if (page == PDevices && sel >= RDev && sel < RDev + ndevs)
+			devtoggle(sel - RDev);
 		break;
 	case XK_m:
 		mute();

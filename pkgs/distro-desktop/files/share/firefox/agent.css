@@ -2,4 +2,7 @@
 	.buttons-wrapper {
 		display: none !important;
 	}
+	.wrapper {
+		width: 100% !important;
+	}
 }

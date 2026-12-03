@@ -12,7 +12,7 @@ user=${SUDO_USER:-}
 home=$(getent passwd "$user" | cut -d: -f6)
 group=$(id -gn "$user")
 
-echo "$user ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/99-setup
+printf '%s ALL=(ALL) NOPASSWD: ALL\n' "$user" | install -m 440 /dev/stdin /etc/sudoers.d/99-setup
 trap 'rm -f /etc/sudoers.d/99-setup' EXIT
 
 grub=0

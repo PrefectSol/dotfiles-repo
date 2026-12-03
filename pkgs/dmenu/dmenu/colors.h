@@ -4,6 +4,7 @@ static const char *colors[SchemeLast][2] = {
 	[SchemeOut]    = { "#15161e", "#82aaff" },
 	[SchemeNormHl] = { "#82aaff", "#15161e" },
 	[SchemeSelHl]  = { "#9ab8ff", "#2d2f3b" },
-	[SchemeSep]    = { "#c8d3f5", "#15161e" },
+	[SchemeSep]    = { "#2d2f3b", "#15161e" },
+	[SchemeDim]    = { "#9fa6be", "#15161e" },
 };
 static const char *bordercolor = "#82aaff";
