@@ -68,7 +68,7 @@ static XftFont *font;
 static XftColor col[CLast];
 static int W, H, cw, lh, pad, tshift, vcol;
 static volatile sig_atomic_t running = 1;
-static char pidpath[256];
+static char pidpath[256], popuppath[256];
 static int calmon, calyear, ticks;
 static Audio sink = { .node = SINK }, source = { .node = SOURCE };
 static Rect rprev, rnext, rcal;
@@ -128,7 +128,7 @@ typedef struct {
 static Poll ready;
 static pthread_mutex_t plock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t pcond = PTHREAD_COND_INITIALIZER;
-static int pfd[2], fresh, kicked, regrab, shot, shotticks;
+static int pfd[2], fresh, kicked, regrab, shot, shotticks, handing;
 
 static void place(int *x, int *y);
 
@@ -1820,13 +1820,23 @@ static void
 passkey(XKeyEvent *e, int close)
 {
 	XUngrabKeyboard(dpy, CurrentTime);
+	if (close)
+		XUngrabPointer(dpy, CurrentTime);
 	XTestFakeKeyEvent(dpy, e->keycode, False, CurrentTime);
 	XTestFakeKeyEvent(dpy, e->keycode, True, CurrentTime);
 	XSync(dpy, False);
-	if (close)
+	if (close == 2)
+		handing = 7;
+	else if (close)
 		running = 0;
 	else
 		regrab = 1;
+}
+
+static int
+ispopupkey(KeySym k)
+{
+	return k == XK_space || k == XK_v || k == XK_l;
 }
 
 static void
@@ -1851,6 +1861,8 @@ keypress(XKeyEvent *e)
 			running = 0;
 		else if (k >= XK_F1 && k <= XK_F12)
 			passkey(e, 0);
+		else if (ispopupkey(k))
+			passkey(e, 2);
 		else if (!IsModifierKey(k))
 			passkey(e, 1);
 		return;
@@ -1940,11 +1952,34 @@ toggle(void)
 static void
 claim(void)
 {
+	const char *dir = getenv("XDG_RUNTIME_DIR");
+	char path[64], comm[32] = "";
 	FILE *fp;
+	int pid = 0;
 
 	if ((fp = fopen(pidpath, "w"))) {
 		fprintf(fp, "%d\n", getpid());
 		fclose(fp);
+	}
+	snprintf(popuppath, sizeof(popuppath), "%s/distro-popup.pid", dir ? dir : "/tmp");
+	if ((fp = fopen(popuppath, "r"))) {
+		if (fscanf(fp, "%d", &pid) != 1)
+			pid = 0;
+		fclose(fp);
+	}
+	if ((fp = fopen(popuppath, "w"))) {
+		fprintf(fp, "%d\n", getpid());
+		fclose(fp);
+	}
+	if (pid <= 0 || pid == getpid())
+		return;
+	snprintf(path, sizeof(path), "/proc/%d/comm", pid);
+	if ((fp = fopen(path, "r"))) {
+		if (!fgets(comm, sizeof(comm), fp))
+			comm[0] = '\0';
+		fclose(fp);
+		if (!strncmp(comm, "dmenu", 5) || !strncmp(comm, "distro-panel", 12))
+			kill(pid, SIGTERM);
 	}
 }
 
@@ -2064,8 +2099,13 @@ main(void)
 	xd = XftDrawCreate(dpy, buf, vis, cmap);
 	gc = XCreateGC(dpy, win, 0, NULL);
 
-	signal(SIGTERM, onsignal);
-	signal(SIGINT, onsignal);
+	{
+		struct sigaction sa = { .sa_handler = onsignal };
+
+		sigemptyset(&sa.sa_mask);
+		sigaction(SIGTERM, &sa, NULL);
+		sigaction(SIGINT, &sa, NULL);
+	}
 	draw();
 	XMapRaised(dpy, win);
 	XSync(dpy, False);
@@ -2118,6 +2158,10 @@ main(void)
 			regrab = 0;
 			kick();
 		}
+		if (handing && --handing == 0)
+			running = 0;
+		if (!running)
+			break;
 		if (shot) {
 			if (shotwindow())
 				shot = 2;
@@ -2133,7 +2177,7 @@ main(void)
 			draw();
 		}
 		tv.tv_sec = 0;
-		tv.tv_usec = regrab || shot ? 50000 : 1000000 - now.tv_nsec / 1000;
+		tv.tv_usec = regrab || shot || handing ? 50000 : 1000000 - now.tv_nsec / 1000;
 		FD_ZERO(&fds);
 		FD_SET(fd, &fds);
 		FD_SET(pfd[0], &fds);
@@ -2152,6 +2196,11 @@ main(void)
 	if ((fp = fopen(pidpath, "r"))) {
 		if (fscanf(fp, "%d", &i) == 1 && i == getpid())
 			unlink(pidpath);
+		fclose(fp);
+	}
+	if (popuppath[0] && (fp = fopen(popuppath, "r"))) {
+		if (fscanf(fp, "%d", &i) == 1 && i == getpid())
+			unlink(popuppath);
 		fclose(fp);
 	}
 	return 0;

@@ -79,7 +79,7 @@ while read -r ts path; do
 	lines+=("$t  $(<"$meta/$f")"$'\t'"$path")
 done < <(stat -c '%Y %n' "$dir"/* 2>/dev/null | sort -rn)
 ((${#lines[@]})) || exit 0
-chosen=$(printf '%s\n' "${lines[@]}" | dmenu -P -l 8 -W 960 -p clipboard -K v -d 'distro-clip rm "$1"' "$@")
+chosen=$(printf '%s\n' "${lines[@]}" | dmenu -P -l 8 -W 1120 -p clipboard -K v -d 'distro-clip rm "$1"' "$@")
 case $? in
 0) ;;
 11)

@@ -1,6 +1,6 @@
 pkgname=distro-desktop
 pkgver=0.1
-pkgrel=76
+pkgrel=77
 pkgdesc='dwm desktop session'
 arch=(any)
 license=(MIT)

@@ -2,6 +2,7 @@
 #include <ctype.h>
 #include <locale.h>
 #include <math.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,6 +10,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <wctype.h>
+#include <sys/select.h>
 #include <sys/wait.h>
 
 #include <X11/Xlib.h>
@@ -49,9 +51,11 @@ static size_t cursor;
 static struct item *items = NULL;
 static struct item *matches, *matchend;
 static struct item *prev, *curr, *next, *sel;
-static int mon = -1, screen, preview, reqw;
+static int mon = -1, screen, preview, reqw, bary, closing, replay;
 static KeySym togglekey = NoSymbol;
 static const char *delcmd;
+static volatile sig_atomic_t killed;
+static char popuppath[256];
 
 static Atom clip, utf8;
 static Display *dpy;
@@ -150,10 +154,63 @@ calcoffsets(void)
 }
 
 static void
+onsig(int sig)
+{
+	(void)sig;
+	killed = 1;
+}
+
+static void
+claimpopup(void)
+{
+	const char *dir = getenv("XDG_RUNTIME_DIR");
+	char path[64], comm[32] = "";
+	FILE *fp;
+	int pid = 0;
+
+	snprintf(popuppath, sizeof popuppath, "%s/distro-popup.pid", dir ? dir : "/tmp");
+	if ((fp = fopen(popuppath, "r"))) {
+		if (fscanf(fp, "%d", &pid) != 1)
+			pid = 0;
+		fclose(fp);
+	}
+	if ((fp = fopen(popuppath, "w"))) {
+		fprintf(fp, "%d\n", getpid());
+		fclose(fp);
+	}
+	if (pid <= 0 || pid == getpid())
+		return;
+	snprintf(path, sizeof path, "/proc/%d/comm", pid);
+	if ((fp = fopen(path, "r"))) {
+		if (!fgets(comm, sizeof comm, fp))
+			comm[0] = '\0';
+		fclose(fp);
+		if (!strncmp(comm, "dmenu", 5) || !strncmp(comm, "distro-panel", 12))
+			kill(pid, SIGTERM);
+	}
+}
+
+static void
+releasepopup(void)
+{
+	FILE *fp;
+	int pid = 0;
+
+	if (!popuppath[0])
+		return;
+	if ((fp = fopen(popuppath, "r"))) {
+		if (fscanf(fp, "%d", &pid) == 1 && pid == getpid())
+			unlink(popuppath);
+		fclose(fp);
+	}
+}
+
+static void
 cleanup(void)
 {
 	size_t i;
 
+	XUngrabPointer(dpy, CurrentTime);
 	XUngrabKeyboard(dpy, CurrentTime);
 	for (i = 0; i < SchemeLast; i++)
 		free(scheme[i]);
@@ -163,6 +220,7 @@ cleanup(void)
 	drw_free(drw);
 	XSync(dpy, False);
 	XCloseDisplay(dpy);
+	releasepopup();
 }
 
 static void
@@ -536,12 +594,94 @@ shotwindow(void)
 }
 
 static void
+grabpointer(void)
+{
+	struct timespec ts = { .tv_sec = 0, .tv_nsec = 1000000 };
+	int i;
+
+	if (embed)
+		return;
+	for (i = 0; i < 1000; i++) {
+		if (XGrabPointer(dpy, win, False, ButtonPressMask | ButtonReleaseMask,
+		                 GrabModeAsync, GrabModeAsync, None, None, CurrentTime) == GrabSuccess)
+			return;
+		nanosleep(&ts, NULL);
+	}
+}
+
+static int
+statusarea(int x, int y)
+{
+	Atom prop = XInternAtom(dpy, "_DWM_BLOCKS", False), type;
+	unsigned long n, after, i;
+	unsigned char *data = NULL;
+	int fmt, hit = 0;
+	long *v;
+
+	if (y >= bary || XGetWindowProperty(dpy, root, prop, 0, 96, False, XA_CARDINAL, &type, &fmt,
+	                                    &n, &after, &data) != Success || !data)
+		return 0;
+	v = (long *)data;
+	if (n >= 3)
+		hit = x >= v[0] && x < v[n - 3] + v[n - 2];
+	for (i = 0; i + 2 < n; i += 3)
+		hit |= x >= v[i] && x < v[i] + v[i + 1];
+	XFree(data);
+	return hit;
+}
+
+static void
 passkey(XKeyEvent *ev)
 {
+	XUngrabPointer(dpy, CurrentTime);
 	XUngrabKeyboard(dpy, CurrentTime);
 	XTestFakeKeyEvent(dpy, ev->keycode, False, CurrentTime);
 	XTestFakeKeyEvent(dpy, ev->keycode, True, CurrentTime);
 	XSync(dpy, False);
+}
+
+static int
+ispopupkey(KeySym k)
+{
+	return k == XK_space || k == XK_v || k == XK_l || k == XK_Tab;
+}
+
+static void
+handoff(void)
+{
+	struct timespec end, now;
+	struct timeval tv;
+	int fd = ConnectionNumber(dpy);
+	fd_set fds;
+	XEvent ev;
+
+	clock_gettime(CLOCK_MONOTONIC, &end);
+	end.tv_nsec += 350000000;
+	if (end.tv_nsec >= 1000000000) {
+		end.tv_sec++;
+		end.tv_nsec -= 1000000000;
+	}
+	while (!killed) {
+		while (XPending(dpy)) {
+			XNextEvent(dpy, &ev);
+			if (ev.type == Expose && ev.xexpose.count == 0)
+				drw_map(drw, win, 0, 0, mw, mh);
+		}
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		if (now.tv_sec > end.tv_sec || (now.tv_sec == end.tv_sec && now.tv_nsec >= end.tv_nsec))
+			break;
+		tv.tv_sec = end.tv_sec - now.tv_sec;
+		tv.tv_usec = (end.tv_nsec - now.tv_nsec) / 1000;
+		if (tv.tv_usec < 0) {
+			tv.tv_sec--;
+			tv.tv_usec += 1000000;
+		}
+		FD_ZERO(&fds);
+		FD_SET(fd, &fds);
+		select(fd + 1, &fds, NULL, NULL, &tv);
+	}
+	cleanup();
+	exit(1);
 }
 
 static void
@@ -567,8 +707,10 @@ regrab(void)
 
 	for (i = 0; i < 10000; i++) {
 		if (XGrabKeyboard(dpy, DefaultRootWindow(dpy), True, GrabModeAsync,
-		                  GrabModeAsync, CurrentTime) == GrabSuccess)
+		                  GrabModeAsync, CurrentTime) == GrabSuccess) {
+			grabpointer();
 			return;
+		}
 		nanosleep(&ts, NULL);
 	}
 	cleanup();
@@ -630,8 +772,11 @@ keypress(XKeyEvent *ev)
 	if (ev->state & Mod4Mask) {
 		if (IsModifierKey(ksym))
 			return;
-		if (ksym != togglekey)
+		if (ksym != togglekey) {
 			passkey(ev);
+			if (ispopupkey(ksym))
+				handoff();
+		}
 		cleanup();
 		exit(1);
 	}
@@ -894,41 +1039,128 @@ readstdin(void)
 }
 
 static void
+buttonpress(XButtonEvent *ev)
+{
+	struct item *item;
+	int x = ev->x, y = ev->y, b = ev->button, iw = mw - 2 * pad, lw, r;
+
+	if (x < 0 || y < 0 || x >= mw || y >= mh) {
+		if (b <= Button3) {
+			closing = b;
+			replay = ev->y_root < bary;
+		}
+		return;
+	}
+	if (b == Button4) {
+		if (sel && sel->left && (sel = sel->left)->right == curr) {
+			curr = prev;
+			calcoffsets();
+		}
+		drawmenu();
+		return;
+	}
+	if (b == Button5) {
+		if (sel && sel->right && (sel = sel->right) == next) {
+			curr = next;
+			calcoffsets();
+		}
+		drawmenu();
+		return;
+	}
+	if (b != Button1 || lines <= 0)
+		return;
+	lw = preview ? iw - previeww() - pad / 2 : iw;
+	if (x < pad || x >= pad + lw || y < pad + bh + sep)
+		return;
+	r = (y - (pad + bh + sep)) / bh;
+	for (item = curr; item && item != next && r > 0; item = item->right, r--)
+		;
+	if (!item || item == next)
+		return;
+	sel = item;
+	if (sel->path)
+		printf("%s\t%s\n", sel->text, sel->path);
+	else
+		puts(sel->text);
+	cleanup();
+	exit(0);
+}
+
+static void
+buttonrelease(XButtonEvent *ev)
+{
+	int b = closing, onstatus;
+
+	if (!b || ev->button != (unsigned)b)
+		return;
+	closing = 0;
+	if (replay) {
+		onstatus = statusarea(ev->x_root, ev->y_root);
+		XUngrabPointer(dpy, CurrentTime);
+		XUngrabKeyboard(dpy, CurrentTime);
+		XTestFakeButtonEvent(dpy, b, True, CurrentTime);
+		XTestFakeButtonEvent(dpy, b, False, CurrentTime);
+		XSync(dpy, False);
+		if (onstatus)
+			handoff();
+	}
+	cleanup();
+	exit(1);
+}
+
+static void
 run(void)
 {
 	XEvent ev;
+	int fd = ConnectionNumber(dpy);
+	fd_set fds;
 
-	while (!XNextEvent(dpy, &ev)) {
-		if (XFilterEvent(&ev, win))
-			continue;
-		switch(ev.type) {
-		case DestroyNotify:
-			if (ev.xdestroywindow.window != win)
+	while (!killed) {
+		while (!killed && XPending(dpy)) {
+			XNextEvent(dpy, &ev);
+			if (XFilterEvent(&ev, win))
+				continue;
+			switch(ev.type) {
+			case DestroyNotify:
+				if (ev.xdestroywindow.window != win)
+					break;
+				cleanup();
+				exit(1);
+			case Expose:
+				if (ev.xexpose.count == 0)
+					drw_map(drw, win, 0, 0, mw, mh);
 				break;
-			cleanup();
-			exit(1);
-		case Expose:
-			if (ev.xexpose.count == 0)
-				drw_map(drw, win, 0, 0, mw, mh);
-			break;
-		case FocusIn:
-			/* regrab focus from parent window */
-			if (ev.xfocus.window != win)
-				grabfocus();
-			break;
-		case KeyPress:
-			keypress(&ev.xkey);
-			break;
-		case SelectionNotify:
-			if (ev.xselection.property == utf8)
-				paste();
-			break;
-		case VisibilityNotify:
-			if (ev.xvisibility.state != VisibilityUnobscured)
-				XRaiseWindow(dpy, win);
-			break;
+			case FocusIn:
+				if (ev.xfocus.window != win)
+					grabfocus();
+				break;
+			case KeyPress:
+				keypress(&ev.xkey);
+				break;
+			case ButtonPress:
+				buttonpress(&ev.xbutton);
+				break;
+			case ButtonRelease:
+				buttonrelease(&ev.xbutton);
+				break;
+			case SelectionNotify:
+				if (ev.xselection.property == utf8)
+					paste();
+				break;
+			case VisibilityNotify:
+				if (ev.xvisibility.state != VisibilityUnobscured)
+					XRaiseWindow(dpy, win);
+				break;
+			}
 		}
+		if (killed)
+			break;
+		FD_ZERO(&fds);
+		FD_SET(fd, &fds);
+		select(fd + 1, &fds, NULL, NULL, NULL);
 	}
+	cleanup();
+	exit(1);
 }
 
 static void
@@ -991,6 +1223,7 @@ setup(void)
 		mw = MIN(sw - 2 * gap - 2 * border, reqw > 0 ? reqw : maxwidth);
 		x = ox + gap;
 		y = oy + (topbar ? bh + 2 * gap : sh - mh - gap - 2 * border);
+		bary = oy + bh + gap;
 		XFree(info);
 	} else
 #endif
@@ -1001,6 +1234,7 @@ setup(void)
 		mw = MIN(wa.width - 2 * gap - 2 * border, reqw > 0 ? reqw : maxwidth);
 		x = gap;
 		y = topbar ? bh + 2 * gap : wa.height - mh - gap - 2 * border;
+		bary = bh + gap;
 	}
 	promptw = (prompt && *prompt) ? MAX(TEXTW(prompt), (int)(promptchars * drw_fontset_getwidth(drw, "0")) + lrpad) : 0;
 	inputw = mw / 3; /* input width: ~33% of monitor width */
@@ -1009,7 +1243,7 @@ setup(void)
 	/* create menu window */
 	swa.override_redirect = True;
 	swa.background_pixel = scheme[SchemeNorm][ColBg].pixel;
-	swa.event_mask = ExposureMask | KeyPressMask | VisibilityChangeMask;
+	swa.event_mask = ExposureMask | KeyPressMask | ButtonPressMask | ButtonReleaseMask | VisibilityChangeMask;
 	win = XCreateWindow(dpy, root, x, y, mw, mh, embed ? 0 : border,
 	                    CopyFromParent, CopyFromParent, CopyFromParent,
 	                    CWOverrideRedirect | CWBackPixel | CWEventMask, &swa);
@@ -1024,7 +1258,15 @@ setup(void)
 	xic = XCreateIC(xim, XNInputStyle, XIMPreeditNothing | XIMStatusNothing,
 	                XNClientWindow, win, XNFocusWindow, win, NULL);
 
+	imlib_context_set_display(dpy);
+	imlib_context_set_visual(DefaultVisual(dpy, screen));
+	imlib_context_set_colormap(DefaultColormap(dpy, screen));
+	drw_resize(drw, mw, mh);
+	drawmenu();
 	XMapRaised(dpy, win);
+	XSync(dpy, False);
+	claimpopup();
+	grabpointer();
 	if (embed) {
 		XReparentWindow(dpy, win, parentwin, x, y);
 		XSelectInput(dpy, parentwin, FocusChangeMask | SubstructureNotifyMask);
@@ -1035,11 +1277,6 @@ setup(void)
 		}
 		grabfocus();
 	}
-	imlib_context_set_display(dpy);
-	imlib_context_set_visual(DefaultVisual(dpy, screen));
-	imlib_context_set_colormap(DefaultColormap(dpy, screen));
-	drw_resize(drw, mw, mh);
-	drawmenu();
 }
 
 static void
@@ -1127,6 +1364,13 @@ main(int argc, char *argv[])
 	} else {
 		readstdin();
 		grabkeyboard();
+	}
+	{
+		struct sigaction sa = { .sa_handler = onsig };
+
+		sigemptyset(&sa.sa_mask);
+		sigaction(SIGTERM, &sa, NULL);
+		sigaction(SIGINT, &sa, NULL);
 	}
 	setup();
 	run();
