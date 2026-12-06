@@ -40,6 +40,11 @@
 		--arrowpanel-border-color: var(--d-acc) !important;
 		--panel-item-hover-bgcolor: var(--d-sel) !important;
 		--button-hover-bgcolor: var(--d-sel) !important;
+		--urlbarview-background-color-selected: var(--d-sel) !important;
+		--urlbarview-background-color-hover: var(--d-hover) !important;
+		--urlbarview-text-color-selected: var(--d-fgsel) !important;
+		--autocomplete-popup-highlight-background: var(--d-sel) !important;
+		--autocomplete-popup-highlight-color: var(--d-fgsel) !important;
 		font-family: monospace !important;
 	}
 
@@ -51,8 +56,24 @@
 		border: none !important;
 		box-shadow: none !important;
 	}
-	#navigator-toolbox, #sidebar-container {
+	#navigator-toolbox, #sidebar-container, #sidebar-box, #sidebar {
 		background: var(--d-bg) !important;
+	}
+	#tabbrowser-tabbox, #sidebar-box {
+		view-transition-name: none !important;
+	}
+	#browser:has(#sidebar-box[sidebar-panel-open]) {
+		background: var(--d-bg) !important;
+	}
+	#sidebar-box {
+		padding-block-end: 0 !important;
+	}
+	#sidebar-splitter {
+		width: 2px !important;
+		min-width: 2px !important;
+		margin: 0 !important;
+		border: none !important;
+		background: var(--d-line) !important;
 	}
 	#tabbrowser-tabpanels {
 		background: var(--d-page) !important;
@@ -97,7 +118,10 @@
 		max-width: var(--d-side) !important;
 		border-inline-end: 2px solid var(--d-line) !important;
 	}
-	:root[sidebar-expand-on-hover]:not([distro-sidebar-hidden]) #tabbrowser-tabbox[sidebar-launcher-expanded] {
+	:root[sidebar-expand-on-hover]:not([distro-sidebar-hidden]) #tabbrowser-tabbox[sidebar-launcher-expanded]:not([sidebar-panel-open]) {
+		margin-inline-start: var(--d-side-min) !important;
+	}
+	:root[sidebar-expand-on-hover]:not([distro-sidebar-hidden]) #sidebar-box[sidebar-panel-open][sidebar-launcher-expanded] {
 		margin-inline-start: var(--d-side-min) !important;
 	}
 	:root:not([sidebar-expand-on-hover]):not([distro-sidebar-hidden]):has(#sidebar-container[sidebar-launcher-expanded]) {
@@ -181,8 +205,8 @@
 	.urlbarView-row-inner, .urlbarView-favicon, .urlbarView-action {
 		border-radius: 0 !important;
 	}
-	.urlbarView-row-inner {
-		transition: background-color 60ms ease-out !important;
+	.urlbarView-row[selected], .urlbarView-row:hover {
+		background: transparent !important;
 	}
 	.urlbarView-row:not([selected]):hover > .urlbarView-row-inner {
 		background: var(--d-hover) !important;

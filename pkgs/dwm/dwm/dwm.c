@@ -62,7 +62,7 @@ enum { CurNormal, CurMove, CurN, CurS, CurW, CurE, CurNW, CurNE, CurSW, CurSE, C
 enum { SchemeNorm, SchemeSel, SchemeDim, SchemeLabel, SchemeSep, SchemeUrg };
 enum { NetSupported, NetWMName, NetWMState, NetWMCheck,
        NetWMFullscreen, NetActiveWindow, NetWMWindowType,
-       NetWMWindowTypeDialog, NetClientList, DwmClient, DwmState, DwmTrees, DwmBlocks, NetLast }; /* EWMH atoms */
+       NetWMWindowTypeDialog, NetClientList, NetWMPid, DwmClient, DwmState, DwmTrees, DwmBlocks, NetLast };
 enum { WMProtocols, WMDelete, WMState, WMTakeFocus, WMLast }; /* default atoms */
 enum { ClkTagBar, ClkLtSymbol, ClkStatusText, ClkWinTitle,
        ClkClientWin, ClkRootWin, ClkLast }; /* clicks */
@@ -1182,11 +1182,57 @@ keypress(XEvent *e)
 			keys[i].func(&(keys[i].arg));
 }
 
+static pid_t
+clientpid(Window w)
+{
+	Atom type;
+	int fmt;
+	unsigned long n, after;
+	unsigned char *data = NULL;
+	pid_t pid = 0;
+
+	if (XGetWindowProperty(dpy, w, netatom[NetWMPid], 0, 1, False, XA_CARDINAL,
+	                       &type, &fmt, &n, &after, &data) == Success && data) {
+		if (n)
+			pid = *(unsigned long *)data;
+		XFree(data);
+	}
+	return pid;
+}
+
 void
 killclient(const Arg *arg)
 {
+	Monitor *m;
+	Client *c;
+	pid_t pid;
+	int shared = 0;
+
 	if (!selmon->sel)
 		return;
+	pid = clientpid(selmon->sel->win);
+	if (arg && arg->i) {
+		if (pid > 0)
+			kill(pid, SIGKILL);
+		XGrabServer(dpy);
+		XSetErrorHandler(xerrordummy);
+		XSetCloseDownMode(dpy, DestroyAll);
+		XKillClient(dpy, selmon->sel->win);
+		XSync(dpy, False);
+		XSetErrorHandler(xerror);
+		XUngrabServer(dpy);
+		return;
+	}
+	if (pid > 0) {
+		for (m = mons; m && !shared; m = m->next)
+			for (c = m->clients; c; c = c->next)
+				if (c != selmon->sel && clientpid(c->win) == pid) {
+					shared = 1;
+					break;
+				}
+		if (!shared && kill(pid, SIGTERM) == 0)
+			return;
+	}
 	if (!sendevent(selmon->sel, wmatom[WMDelete])) {
 		XGrabServer(dpy);
 		XSetErrorHandler(xerrordummy);
@@ -2083,6 +2129,7 @@ setup(void)
 	netatom[NetWMWindowType] = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE", False);
 	netatom[NetWMWindowTypeDialog] = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE_DIALOG", False);
 	netatom[NetClientList] = XInternAtom(dpy, "_NET_CLIENT_LIST", False);
+	netatom[NetWMPid] = XInternAtom(dpy, "_NET_WM_PID", False);
 	netatom[DwmClient] = XInternAtom(dpy, "_DWM_CLIENT", False);
 	netatom[DwmState] = XInternAtom(dpy, "_DWM_STATE", False);
 	netatom[DwmTrees] = XInternAtom(dpy, "_DWM_TREES", False);

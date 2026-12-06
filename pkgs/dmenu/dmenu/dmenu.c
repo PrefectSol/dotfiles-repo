@@ -1220,9 +1220,9 @@ setup(void)
 		int sw = info[i].width, sh = info[i].height;
 		int ox = info[i].x_org, oy = info[i].y_org;
 
-		mw = MIN(sw - 2 * gap - 2 * border, reqw > 0 ? reqw : maxwidth);
-		x = ox + gap;
-		y = oy + (topbar ? bh + 2 * gap : sh - mh - gap - 2 * border);
+		mw = MIN(sw - 2 * (gap + inset) - 2 * border, reqw > 0 ? reqw : maxwidth);
+		x = ox + gap + inset;
+		y = oy + (topbar ? bh + 2 * gap + inset : sh - mh - gap - inset - 2 * border);
 		bary = oy + bh + gap;
 		XFree(info);
 	} else
@@ -1231,9 +1231,9 @@ setup(void)
 		if (!XGetWindowAttributes(dpy, parentwin, &wa))
 			die("could not get embedding window attributes: 0x%lx",
 			    parentwin);
-		mw = MIN(wa.width - 2 * gap - 2 * border, reqw > 0 ? reqw : maxwidth);
-		x = gap;
-		y = topbar ? bh + 2 * gap : wa.height - mh - gap - 2 * border;
+		mw = MIN(wa.width - 2 * (gap + inset) - 2 * border, reqw > 0 ? reqw : maxwidth);
+		x = gap + inset;
+		y = topbar ? bh + 2 * gap + inset : wa.height - mh - gap - inset - 2 * border;
 		bary = bh + gap;
 	}
 	promptw = (prompt && *prompt) ? MAX(TEXTW(prompt), (int)(promptchars * drw_fontset_getwidth(drw, "0")) + lrpad) : 0;

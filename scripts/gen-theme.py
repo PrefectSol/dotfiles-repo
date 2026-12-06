@@ -127,7 +127,7 @@ def dunst():
     width = (240, 420)
     height = (0, 300)
     origin = top-right
-    offset = (5, 42)
+    offset = (15, 52)
     notification_limit = 5
     indicate_hidden = yes
     progress_bar = true

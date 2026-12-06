@@ -47,7 +47,7 @@ typedef struct {
 	const char *node;
 	float vol;
 	int muted, valid;
-	Rect label, bar;
+	Rect label, bar, val;
 } Audio;
 
 typedef struct {
@@ -93,7 +93,7 @@ typedef struct {
 	int id, capture, muted, valid;
 	float vol;
 	char name[64];
-	Rect label, bar;
+	Rect label, bar, val;
 } Stream;
 
 typedef struct {
@@ -905,11 +905,13 @@ drawaudio(int *y, Audio *a, const char *label, int row)
 	text(pad, *y, row == sel ? CFgSel : CDim, label);
 	a->label = (Rect){ 0, *y, bx, lh };
 	a->bar = (Rect){ 0 };
+	a->val = (Rect){ 0 };
 	if (a->valid) {
 		volbar(bx, *y, bw, a->vol, a->muted);
 		snprintf(pct, sizeof(pct), "%d%%", (int)(a->vol * 100 + 0.5));
 		textr(W - pad, *y, a->muted ? CDim : CFg, a->muted ? "mute" : pct);
 		a->bar = (Rect){ bx, *y, bw, lh };
+		a->val = (Rect){ bx + bw, *y, W - (bx + bw), lh };
 	} else {
 		text(bx, *y, CDim, "unavailable");
 	}
@@ -986,6 +988,7 @@ drawstreams(int *y)
 		}
 		st->label = (Rect){ 0, *y, bx, lh };
 		st->bar = (Rect){ bx, *y, bw, lh };
+		st->val = (Rect){ bx + bw, *y, W - (bx + bw), lh };
 		*y += lh;
 	}
 }
@@ -1407,6 +1410,8 @@ draw(void)
 static void
 setvolume(Audio *a, const char *arg)
 {
+	a->muted = 0;
+	run("wpctl set-mute %s %s >/dev/null 2>&1", a->node, "0");
 	run(SETVOL "%s %s >/dev/null 2>&1", a->node, arg);
 	kick();
 }
@@ -1414,7 +1419,25 @@ setvolume(Audio *a, const char *arg)
 static void
 togglemute(Audio *a)
 {
+	a->muted = !a->muted;
 	run("wpctl set-mute %s %s >/dev/null 2>&1", a->node, "toggle");
+	kick();
+}
+
+static void
+setstreamvol(Stream *st, const char *arg)
+{
+	st->muted = 0;
+	runid("wpctl set-mute %d %s >/dev/null 2>&1", st->id, "0");
+	runid(SETVOL "%d %s >/dev/null 2>&1", st->id, arg);
+	kick();
+}
+
+static void
+togglestreammute(Stream *st)
+{
+	st->muted = !st->muted;
+	runid("wpctl set-mute %d %s >/dev/null 2>&1", st->id, "toggle");
 	kick();
 }
 
@@ -1433,6 +1456,10 @@ drag(int x)
 	int i;
 
 	if (dragaudio) {
+		if (dragaudio->muted) {
+			dragaudio->muted = 0;
+			run("wpctl set-mute %s %s >/dev/null 2>&1", dragaudio->node, "0");
+		}
 		dragaudio->vol = barfrac(dragaudio->bar, x) * VOLMAX;
 		snprintf(arg, sizeof(arg), "%.2f", dragaudio->vol);
 		run(SETVOL "%s %s >/dev/null 2>&1", dragaudio->node, arg);
@@ -1440,6 +1467,10 @@ drag(int x)
 	}
 	for (i = 0; i < nstreams; i++) {
 		if (streams[i].id == dragid) {
+			if (streams[i].muted) {
+				streams[i].muted = 0;
+				runid("wpctl set-mute %d %s >/dev/null 2>&1", dragid, "0");
+			}
 			streams[i].vol = barfrac(streams[i].bar, x) * VOLMAX;
 			snprintf(arg, sizeof(arg), "%.2f", streams[i].vol);
 			runid(SETVOL "%d %s >/dev/null 2>&1", dragid, arg);
@@ -1605,8 +1636,8 @@ adjust(int delta)
 		setdefault(sources, nsources, delta, 1);
 		break;
 	default:
-		runid(SETVOL "%d %s >/dev/null 2>&1", streams[sel - RApp].id, arg);
-		kick();
+		if (sel >= RApp && sel < RApp + nstreams)
+			setstreamvol(&streams[sel - RApp], arg);
 	}
 }
 
@@ -1619,23 +1650,25 @@ mute(void)
 		togglemute(sel >= RIn ? &source : &sink);
 		return;
 	}
-	runid("wpctl set-mute %d %s >/dev/null 2>&1", streams[sel - RApp].id, "toggle");
-	kick();
+	if (sel < RApp + nstreams)
+		togglestreammute(&streams[sel - RApp]);
 }
 
 static int
 audioclick(Audio *a, int row, int b, int x, int y)
 {
-	if (!inrect(a->label, x, y) && !inrect(a->bar, x, y))
+	if (!inrect(a->label, x, y) && !inrect(a->bar, x, y) && !inrect(a->val, x, y))
 		return 0;
 	sel = row;
 	if (b == Button4)
 		setvolume(a, "5%+");
 	else if (b == Button5)
 		setvolume(a, "5%-");
-	else if (b == Button3 || (b == Button1 && inrect(a->label, x, y)))
+	else if (b == Button3 || (b == Button1 && (inrect(a->label, x, y) || inrect(a->val, x, y))))
 		togglemute(a);
 	else if (b == Button1) {
+		a->muted = 0;
+		run("wpctl set-mute %s %s >/dev/null 2>&1", a->node, "0");
 		dragaudio = a;
 		drag(x);
 	}
@@ -1673,21 +1706,21 @@ streamclick(int b, int x, int y)
 	for (i = 0; i < nstreams; i++) {
 		Stream *st = &streams[i];
 
-		if (!inrect(st->label, x, y) && !inrect(st->bar, x, y))
+		if (!inrect(st->label, x, y) && !inrect(st->bar, x, y) && !inrect(st->val, x, y))
 			continue;
 		sel = RApp + i;
 		if (b == Button4)
-			runid(SETVOL "%d %s >/dev/null 2>&1", st->id, "5%+");
+			setstreamvol(st, "5%+");
 		else if (b == Button5)
-			runid(SETVOL "%d %s >/dev/null 2>&1", st->id, "5%-");
-		else if (b == Button3 || (b == Button1 && inrect(st->label, x, y)))
-			runid("wpctl set-mute %d %s >/dev/null 2>&1", st->id, "toggle");
+			setstreamvol(st, "5%-");
+		else if (b == Button3 || (b == Button1 && (inrect(st->label, x, y) || inrect(st->val, x, y))))
+			togglestreammute(st);
 		else if (b == Button1) {
+			st->muted = 0;
+			runid("wpctl set-mute %d %s >/dev/null 2>&1", st->id, "0");
 			dragid = st->id;
 			drag(x);
-			return 1;
 		}
-		kick();
 		return 1;
 	}
 	return 0;
@@ -2008,10 +2041,10 @@ place(int *x, int *y)
 		XFree(info);
 	}
 	(void)mh;
-	*x = mx + mw - W - gap;
-	*y = my + font->ascent + font->descent + barpad + 2 * gap;
-	bary = *y - gap;
-	rightx = mx + mw - gap;
+	*x = mx + mw - W - gap - inset;
+	*y = my + font->ascent + font->descent + barpad + 2 * gap + inset;
+	bary = my + font->ascent + font->descent + barpad + gap;
+	rightx = mx + mw - gap - inset;
 	winy = *y;
 }
 

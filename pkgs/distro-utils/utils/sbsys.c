@@ -105,6 +105,14 @@ human(char *b, size_t n, double v)
 	snprintf(b, n, "%s%s", num, u[i]);
 }
 
+static void
+center(const char *label, const char *val, int width)
+{
+	int n = (int)strlen(val), pad = width > n ? width - n : 0, left = pad / 2;
+
+	printf("%s %*s%s%*s\n", label, left, "", val, pad - left, "");
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -112,12 +120,13 @@ main(int argc, char *argv[])
 	const char *what = argc > 1 ? argv[1] : "mem";
 	unsigned long long a, b, pa = 0, pb = 0;
 	double t = now(), pt = 0, dt;
-	char path[256], down[16], up[16];
+	char path[256], down[16], up[16], val[32];
 	int have = 0, pct = 0;
 	FILE *fp;
 
 	if (!strcmp(what, "mem")) {
-		printf("mem %3d%%\n", mem());
+		snprintf(val, sizeof(val), "%d%%", mem());
+		center("mem", val, 4);
 		return 0;
 	}
 	snprintf(path, sizeof(path), "%s/sb-sys-%s", dir ? dir : "/tmp", what);
@@ -136,7 +145,8 @@ main(int argc, char *argv[])
 	if (!strcmp(what, "cpu")) {
 		if (have && a > pa && b >= pb)
 			pct = (int)(100 * (1.0 - (double)(b - pb) / (a - pa)) + 0.5);
-		printf("cpu %3d%%\n", pct < 0 ? 0 : pct > 100 ? 100 : pct);
+		snprintf(val, sizeof(val), "%d%%", pct < 0 ? 0 : pct > 100 ? 100 : pct);
+		center("cpu", val, 4);
 		return 0;
 	}
 	dt = t - pt;
@@ -144,6 +154,7 @@ main(int argc, char *argv[])
 		pa = a, pb = b, dt = 1;
 	human(down, sizeof(down), (a - pa) / dt);
 	human(up, sizeof(up), (b - pb) / dt);
-	printf("net %5s/%-5s\n", down, up);
+	snprintf(val, sizeof(val), "%s/%s", down, up);
+	center("net", val, 11);
 	return 0;
 }

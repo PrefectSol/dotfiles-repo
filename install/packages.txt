@@ -33,6 +33,7 @@ pipewire
 pipewire-alsa
 pipewire-pulse
 wireplumber
+rtkit
 
 # x11
 xorg-server

@@ -41,11 +41,24 @@ function Status:info()
 	)
 end
 
+function Status:dirsize()
+	local files = self._current.files
+	local total = 0
+	for i = 1, #files do
+		local f = files[i]
+		if f and f.cha and not f.cha.is_dir then
+			total = total + (f.cha.len or 0)
+		end
+	end
+	return ya.readable_size(total) .. "  "
+end
+
 function Status:position()
 	local length = #self._current.files
 	return string.format("%d/%d ", math.min(self._current.cursor + 1, length), length)
 end
 
+Header:children_remove(1, Header.RIGHT)
 for id = 1, 3 do
 	Status:children_remove(id, Status.LEFT)
 end
@@ -53,3 +66,4 @@ for id = 4, 5 do
 	Status:children_remove(id, Status.RIGHT)
 end
 Status:children_add("info", 1000, Status.LEFT)
+Status:children_add("dirsize", 1000, Status.RIGHT)

@@ -27,8 +27,10 @@
       "Cryptomining": true,
       "Fingerprinting": true,
       "EmailTracking": true,
-      "SuspectedFingerprinting": true,
-      "Category": "strict"
+      "SuspectedFingerprinting": false,
+      "Category": "strict",
+      "BaselineExceptions": true,
+      "ConvenienceExceptions": true
     },
     "FirefoxSuggest": {
       "WebSuggestions": false,
@@ -39,7 +41,7 @@
     },
     "FirefoxHome": {
       "Search": false,
-      "TopSites": false,
+      "TopSites": true,
       "SponsoredTopSites": false,
       "Highlights": false,
       "Pocket": false,

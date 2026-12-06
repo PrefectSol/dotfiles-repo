@@ -9,6 +9,7 @@ static const char *fonts[] = {
 static const char *prompt      = NULL;      /* -p  option; prompt to the left of input field */
 static const int barpad        = 10;
 static const int gap           = 5;
+static const int inset         = 10;
 static const int border        = 2;
 static const int maxwidth      = 1280;
 static const int promptchars   = 9;

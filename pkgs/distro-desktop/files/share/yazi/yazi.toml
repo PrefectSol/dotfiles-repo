@@ -4,6 +4,16 @@ show_hidden = true
 sort_dir_first = true
 linemode = "info"
 
+[opener]
+edit = [{ run = "nvim %s", block = true, desc = "nvim", for = "unix" }]
+
+[open]
+prepend_rules = [
+	{ mime = "text/*", use = ["edit", "reveal"] },
+	{ mime = "application/{json,ndjson,x-ndjson,javascript,xml,x-shellscript,toml,yaml,x-yaml}", use = ["edit", "reveal"] },
+	{ mime = "inode/{empty,x-empty}", use = ["edit", "reveal"] },
+]
+
 [preview]
 max_width = 1200
 max_height = 1200
