@@ -746,16 +746,16 @@ mark(int y, int row)
 static void
 drawheader(int *y)
 {
-	static const char *wd[] = { "sun", "mon", "tue", "wed", "thu", "fri", "sat" };
+	static const char *wd[] = { "sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday" };
 	char tbuf[32], dbuf[32];
 	time_t now = time(NULL);
 	struct tm *t = localtime(&now);
 
 	strftime(tbuf, sizeof(tbuf), "%H:%M:%S", t);
-	strftime(dbuf, sizeof(dbuf), "%d/%m/%y", t);
+	strftime(dbuf, sizeof(dbuf), "%d/%m/%Y", t);
 	text(pad, *y, CFgSel, tbuf);
-	textr(W - pad, *y, CDim, dbuf);
-	textr(W - pad - textw(dbuf) - cw, *y, CDim, wd[t->tm_wday]);
+	textr(W - pad, *y, CFg, dbuf);
+	textr(W - pad - textw(dbuf) - cw, *y, CFg, wd[t->tm_wday]);
 	*y += lh + lh / 2;
 }
 

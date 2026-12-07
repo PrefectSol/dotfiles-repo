@@ -800,10 +800,6 @@ drawseg(int x, const char *s)
 			return drawrun(x, SchemeNorm, p, strlen(p));
 		}
 	}
-	if ((p = strstr(s, "  "))) {
-		x = drawrun(x, SchemeNorm, s, p - s);
-		return drawrun(x, SchemeLabel, p, strlen(p));
-	}
 	return drawrun(x, SchemeNorm, s, strlen(s));
 }
 
