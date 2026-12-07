@@ -1,9 +1,5 @@
 @-moz-document url(chrome://browser/content/browser.xhtml) {
 	:root {
-		--d-side: clamp(150px, 15%, 240px);
-		--d-side-min: 44px;
-		--d-offset: var(--d-side-min);
-		--sidebar-expanded-launcher-width: 100%;
 		--border-radius-small: 0px !important;
 		--border-radius-medium: 0px !important;
 		--border-radius-large: 0px !important;
@@ -96,7 +92,7 @@
 	}
 
 	.titlebar-buttonbox-container, .titlebar-spacer, #PersonalToolbar,
-	#firefox-view-button, #alltabs-button, #sidebar-button, #fxa-toolbar-menu-button, #new-tab-button,
+	#firefox-view-button, #alltabs-button, #sidebar-button, #fxa-toolbar-menu-button,
 	#reset-pbm-toolbar-button, #smartwindow-group-tabs-button, #ai-window-toggle, #vertical-spacer,
 	#star-button-box, #pageActionButton, #reader-mode-button, #picture-in-picture-button,
 	#translations-button, #tracking-protection-icon-container,
@@ -105,37 +101,17 @@
 		display: none !important;
 	}
 
-	#sidebar-container {
-		width: var(--d-side-min) !important;
-		min-width: var(--d-side-min) !important;
-		max-width: var(--d-side-min) !important;
+	#TabsToolbar {
 		background: var(--d-bg) !important;
-		background-image: none !important;
+		border-bottom: 1px solid var(--d-line) !important;
+		min-height: 34px !important;
+		padding: 0 !important;
 	}
-	#sidebar-container[sidebar-launcher-expanded] {
-		width: var(--d-side) !important;
-		min-width: var(--d-side) !important;
-		max-width: var(--d-side) !important;
-		border-inline-end: 2px solid var(--d-line) !important;
-	}
-	:root[sidebar-expand-on-hover]:not([distro-sidebar-hidden]) #tabbrowser-tabbox[sidebar-launcher-expanded]:not([sidebar-panel-open]) {
-		margin-inline-start: var(--d-side-min) !important;
-	}
-	:root[sidebar-expand-on-hover]:not([distro-sidebar-hidden]) #sidebar-box[sidebar-panel-open][sidebar-launcher-expanded] {
-		margin-inline-start: var(--d-side-min) !important;
-	}
-	:root:not([sidebar-expand-on-hover]):not([distro-sidebar-hidden]):has(#sidebar-container[sidebar-launcher-expanded]) {
-		--d-offset: var(--d-side);
-	}
-	:root[distro-sidebar-hidden] {
-		--d-offset: 0px;
-	}
-	:root[distro-sidebar-hidden] #sidebar-container,
-	:root[distro-sidebar-hidden] #sidebar-launcher-splitter {
-		display: none !important;
-	}
-	:root[distro-sidebar-hidden] #tabbrowser-tabbox {
-		margin-inline-start: 0 !important;
+	#tabbrowser-tabs {
+		--tab-min-height: 34px !important;
+		margin: 0 !important;
+		padding: 0 !important;
+		border-inline-start: none !important;
 	}
 	#nav-bar {
 		position: relative !important;
@@ -150,8 +126,8 @@
 	#urlbar-container {
 		position: absolute !important;
 		inset-block: 0 !important;
-		inset-inline-start: max(120px, calc(var(--d-offset) + 9px), calc(50% + var(--d-offset) / 2 - 400px)) !important;
-		inset-inline-end: max(120px, calc(50% - var(--d-offset) / 2 - 400px)) !important;
+		inset-inline-start: max(120px, calc(50% - 400px)) !important;
+		inset-inline-end: max(120px, calc(50% - 400px)) !important;
 		width: auto !important;
 		max-width: none !important;
 		min-width: 0 !important;
@@ -227,11 +203,9 @@
 	#tabbrowser-tabs .tabbrowser-tab {
 		padding: 0 !important;
 		margin: 0 !important;
-		width: 100% !important;
-		min-height: 36px !important;
+		min-height: 34px !important;
 	}
 	.tabbrowser-tab .tab-background {
-		width: 100% !important;
 		margin: 0 !important;
 		border-radius: 0 !important;
 		box-shadow: none !important;
@@ -244,17 +218,12 @@
 	}
 	.tabbrowser-tab[selected] .tab-background {
 		background: var(--d-sel) !important;
-		box-shadow: inset 2px 0 0 var(--d-acc) !important;
+		box-shadow: inset 0 2px 0 var(--d-acc) !important;
 	}
 	.tabbrowser-tab .tab-content {
-		position: relative !important;
-		min-height: 36px !important;
-		padding-inline: 14px 8px !important;
-		gap: 10px !important;
-		justify-content: flex-start !important;
-	}
-	.tabbrowser-tab .tab-icon-stack {
-		transition: opacity 70ms ease-out !important;
+		min-height: 34px !important;
+		padding-inline: 10px 6px !important;
+		gap: 8px !important;
 	}
 	.tabbrowser-tab .tab-icon-image {
 		margin-inline: 0 !important;
@@ -272,62 +241,25 @@
 		color: var(--d-fgsel) !important;
 	}
 	.tabbrowser-tab .tab-close-button {
-		position: absolute !important;
-		inset-inline-start: 10px !important;
-		top: 50% !important;
-		transform: translateY(-50%) !important;
-		z-index: 2 !important;
-		margin: 0 !important;
 		border-radius: 0 !important;
-		width: 24px !important;
-		height: 24px !important;
-		padding: 6px !important;
-		opacity: 0 !important;
-		pointer-events: none !important;
-		transition: opacity 70ms ease-out, background-color 70ms ease-out !important;
-	}
-	#tabbrowser-tabs:not([expanded]) .tab-close-button {
-		display: none !important;
-	}
-	#tabbrowser-tabs[expanded] .tabbrowser-tab:not([pinned]):hover .tab-icon-stack {
-		opacity: 0 !important;
-	}
-	#tabbrowser-tabs[expanded] .tabbrowser-tab:not([pinned]):hover .tab-close-button {
-		opacity: 1 !important;
-		pointer-events: auto !important;
+		width: 20px !important;
+		height: 20px !important;
+		padding: 4px !important;
+		margin: 0 !important;
 	}
 	.tabbrowser-tab .tab-close-button:hover {
 		background: var(--d-urg) !important;
 		color: var(--d-bg) !important;
 	}
-	#tabs-newtab-button, #vertical-tabs-newtab-button {
-		width: 100% !important;
-		justify-content: flex-start !important;
+	#tabs-newtab-button, #new-tab-button {
 		margin: 0 !important;
-		padding-block: 0 !important;
-		padding-inline: 14px 8px !important;
-		min-height: 36px !important;
+		padding: 0 !important;
+		min-width: 34px !important;
+		min-height: 34px !important;
 		border-radius: 0 !important;
 		transition: background-color 70ms ease-out !important;
 	}
-	#tabbrowser-tabs:not([expanded]) :is(#tabs-newtab-button, #vertical-tabs-newtab-button) > .toolbarbutton-text {
-		display: none !important;
-	}
-	#tabs-newtab-button > .toolbarbutton-icon, #vertical-tabs-newtab-button > .toolbarbutton-icon {
-		margin: 0 !important;
-		width: 16px !important;
-		height: 16px !important;
-		padding: 0 !important;
-		background: transparent !important;
-		opacity: 0.6;
-	}
-	#tabs-newtab-button > .toolbarbutton-text, #vertical-tabs-newtab-button > .toolbarbutton-text {
-		font: 15px monospace !important;
-		color: var(--d-dim) !important;
-		margin: 0 !important;
-		padding-inline: 18px 0 !important;
-	}
-	#tabs-newtab-button:hover, #vertical-tabs-newtab-button:hover {
+	#tabs-newtab-button:hover, #new-tab-button:hover {
 		background: var(--d-hover) !important;
 	}
 
