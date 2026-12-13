@@ -831,9 +831,14 @@ xloadcols(void)
 				die("could not allocate color %d\n", i);
 		}
 
-	dc.col[defaultbg].color.alpha = (unsigned short)(0xffff * alpha);
-	dc.col[defaultbg].pixel &= 0x00FFFFFF;
-	dc.col[defaultbg].pixel |= (unsigned char)(0xff * alpha) << 24;
+	dc.col[defaultbg].color.red   = (unsigned short)(dc.col[defaultbg].color.red   * alpha + 0.5);
+	dc.col[defaultbg].color.green = (unsigned short)(dc.col[defaultbg].color.green * alpha + 0.5);
+	dc.col[defaultbg].color.blue  = (unsigned short)(dc.col[defaultbg].color.blue  * alpha + 0.5);
+	dc.col[defaultbg].color.alpha = (unsigned short)(0xffff * alpha + 0.5);
+	dc.col[defaultbg].pixel = ((unsigned char)(0xff * alpha + 0.5) << 24)
+		| ((unsigned char)(dc.col[defaultbg].color.red   / 257.0 + 0.5) << 16)
+		| ((unsigned char)(dc.col[defaultbg].color.green / 257.0 + 0.5) << 8)
+		|  (unsigned char)(dc.col[defaultbg].color.blue  / 257.0 + 0.5);
 	loaded = 1;
 }
 
@@ -865,9 +870,14 @@ xsetcolorname(int x, const char *name)
 	dc.col[x] = ncolor;
 
 	if (x == defaultbg) {
-		dc.col[defaultbg].color.alpha = (unsigned short)(0xffff * alpha);
-		dc.col[defaultbg].pixel &= 0x00FFFFFF;
-		dc.col[defaultbg].pixel |= (unsigned char)(0xff * alpha) << 24;
+		dc.col[defaultbg].color.red   = (unsigned short)(dc.col[defaultbg].color.red   * alpha + 0.5);
+		dc.col[defaultbg].color.green = (unsigned short)(dc.col[defaultbg].color.green * alpha + 0.5);
+		dc.col[defaultbg].color.blue  = (unsigned short)(dc.col[defaultbg].color.blue  * alpha + 0.5);
+		dc.col[defaultbg].color.alpha = (unsigned short)(0xffff * alpha + 0.5);
+		dc.col[defaultbg].pixel = ((unsigned char)(0xff * alpha + 0.5) << 24)
+			| ((unsigned char)(dc.col[defaultbg].color.red   / 257.0 + 0.5) << 16)
+			| ((unsigned char)(dc.col[defaultbg].color.green / 257.0 + 0.5) << 8)
+			|  (unsigned char)(dc.col[defaultbg].color.blue  / 257.0 + 0.5);
 	}
 
 	return 0;

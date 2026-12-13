@@ -16,5 +16,5 @@ sed -e "s/@HALF@/$((h / 2))/" -e "s/@BOX_H@/$h/" -e "s/@MENU_TOP@/$((h / 2 - top
 	-e "s/@MENU_H@/$((n * step - gap))/" -e "s/@LABEL_TOP@/$((h / 2 + label))/" "$src/theme.txt" > "$t/theme.txt"
 chmod 644 "$t/theme.txt"
 read -r ttf size < "$src/font"
-grub-mkfont -n Mono -s "$size" -r 0x20-0x7e,0x400-0x45f -o "$t/mono.pf2" "/usr/share/fonts/TTF/$ttf" 2>/dev/null
+grub-mkfont -a -n Mono -s "$size" -r 0x20-0x7e,0x400-0x45f -o "$t/mono.pf2" "/usr/share/fonts/TTF/$ttf" 2>/dev/null
 chmod 644 "$t/mono.pf2"

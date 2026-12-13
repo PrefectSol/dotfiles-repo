@@ -229,13 +229,15 @@ def suckless():
     w = max(len(n) for n, _ in names)
     hdr("pkgs/dwm/dwm/colors.h", "".join(f'static const char col_{n}[]{" " * (w - len(n))} = "{v}";\n' for n, v in names))
     hdr("pkgs/dmenu/dmenu/colors.h", f"""static const char *colors[SchemeLast][2] = {{
-	[SchemeNorm]   = {{ "{c(7)}", "{c(0)}" }},
-	[SchemeSel]    = {{ "{c(15)}", "{c("sel")}" }},
-	[SchemeOut]    = {{ "{c(0)}", "{c("acc")}" }},
-	[SchemeNormHl] = {{ "{c("acc")}", "{c(0)}" }},
-	[SchemeSelHl]  = {{ "{c("acchl")}", "{c("sel")}" }},
-	[SchemeSep]    = {{ "{c("sel")}", "{c(0)}" }},
-	[SchemeDim]    = {{ "{mix(8, 7, 0.55)}", "{c(0)}" }},
+	[SchemeNorm]    = {{ "{c(7)}", "{c(0)}" }},
+	[SchemeSel]     = {{ "{c(15)}", "{c("sel")}" }},
+	[SchemeOut]     = {{ "{c(0)}", "{c("acc")}" }},
+	[SchemeNormHl]  = {{ "{c("acc")}", "{c(0)}" }},
+	[SchemeSelHl]   = {{ "{c("acchl")}", "{c("sel")}" }},
+	[SchemeHover]   = {{ "{c(15)}", "{mix(0, "sel", 0.55)}" }},
+	[SchemeHoverHl] = {{ "{c("acc")}", "{mix(0, "sel", 0.55)}" }},
+	[SchemeSep]     = {{ "{c("sel")}", "{c(0)}" }},
+	[SchemeDim]     = {{ "{mix(8, 7, 0.55)}", "{c(0)}" }},
 }};
 static const char *bordercolor = "{c("acc")}";
 """)
@@ -268,12 +270,22 @@ def firefox():
 }}
 """
     hdr("pkgs/distro-desktop/files/share/firefox/palette.css", css)
-    fp = os.path.join(repo, "pkgs/distro-desktop/files/share/firefox/frame.js")
-    with open(fp) as f:
-        js = f.read()
-    js = re.sub(r"(light-dark\(%23ffffff,%23)[0-9a-fA-F]{6}(\))", r"\g<1>" + pal["0"] + r"\g<2>", js)
-    with open(fp, "w") as f:
-        f.write(js)
+    hdr("pkgs/distro-desktop/files/share/firefox/newtab.html", f"""<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>New Tab</title>
+<style>
+html, body {{
+	margin: 0;
+	height: 100%;
+	background: transparent;
+}}
+</style>
+</head>
+<body></body>
+</html>
+""")
 
 
 vtrgb()

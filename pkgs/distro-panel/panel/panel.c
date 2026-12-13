@@ -80,7 +80,7 @@ static Picker psink, psource;
 static int sel;
 static unsigned long long cputotal[65], cpuidle[65];
 static int cpupct[65], ncpu;
-static int painting = 1, page = PDatesys, bary, closing, replay, rightx, winy;
+static int painting = 1, page = PDatesys, bary, closing, replay, rightx, winy, hx = -1, hy = -1;
 static unsigned long long netrx, nettx;
 static double nett, rxrate, txrate;
 
@@ -150,6 +150,12 @@ static int
 inrect(Rect r, int x, int y)
 {
 	return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+}
+
+static int
+hovered(Rect r)
+{
+	return hx >= 0 && inrect(r, hx, hy);
 }
 
 static int
@@ -767,20 +773,20 @@ drawtabs(int *y)
 	int i, w, x = W - pad - cw;
 
 	mark(*y, RTabs);
-	text(x, *y, CDim, ">");
 	otabs.next = (Rect){ x - cw, *y, 3 * cw, lh };
+	text(x, *y, hovered(otabs.next) ? CFgSel : CDim, ">");
 	x -= 2 * cw;
 	for (i = PLast - 1; i >= 0; i--) {
 		w = textw(names[i]) + 2 * cw;
 		x -= w;
-		snprintf(s, sizeof(s), i == page ? "[%s]" : " %s ", names[i]);
-		text(x, *y, i == page ? CFgSel : CDim, s);
 		otabs.item[i] = (Rect){ x, *y, w, lh };
+		snprintf(s, sizeof(s), i == page ? "[%s]" : " %s ", names[i]);
+		text(x, *y, i == page ? CFgSel : hovered(otabs.item[i]) ? CFg : CDim, s);
 		x -= cw;
 	}
 	x -= cw;
-	text(x, *y, CDim, "<");
 	otabs.prev = (Rect){ x - cw, *y, 3 * cw, lh };
+	text(x, *y, hovered(otabs.prev) ? CFgSel : CDim, "<");
 	otabs.row = (Rect){ 0, *y, W, lh };
 	*y += lh;
 	separator(y);
@@ -854,12 +860,12 @@ drawcal(int *y)
 	tw = textw(tbuf);
 	sw = textw("september 0000");
 	xs = W - pad - 2 * cw - sw;
-	text(xs - 2 * cw, *y, CDim, "<");
-	text(xs + (sw - tw) / 2, *y, CFg, tbuf);
-	text(xs + sw + cw, *y, CDim, ">");
 	rprev = (Rect){ xs - 3 * cw, *y, 3 * cw, lh };
 	rnext = (Rect){ xs + sw, *y, 3 * cw, lh };
 	rcal = (Rect){ 0, *y, W, 8 * lh };
+	text(xs - 2 * cw, *y, hovered(rprev) ? CFgSel : CDim, "<");
+	text(xs + (sw - tw) / 2, *y, CFg, tbuf);
+	text(xs + sw + cw, *y, hovered(rnext) ? CFgSel : CDim, ">");
 	*y += lh;
 
 	for (i = 0; i < 7; i++)
@@ -902,16 +908,16 @@ drawaudio(int *y, Audio *a, const char *label, int row)
 	int bx = vcol, bw = W - pad - bx - textw("100%") - cw;
 
 	mark(*y, row);
-	text(pad, *y, row == sel ? CFgSel : CDim, label);
 	a->label = (Rect){ 0, *y, bx, lh };
 	a->bar = (Rect){ 0 };
 	a->val = (Rect){ 0 };
+	text(pad, *y, row == sel || hovered(a->label) ? CFgSel : CDim, label);
 	if (a->valid) {
-		volbar(bx, *y, bw, a->vol, a->muted);
-		snprintf(pct, sizeof(pct), "%d%%", (int)(a->vol * 100 + 0.5));
-		textr(W - pad, *y, a->muted ? CDim : CFg, a->muted ? "mute" : pct);
 		a->bar = (Rect){ bx, *y, bw, lh };
 		a->val = (Rect){ bx + bw, *y, W - (bx + bw), lh };
+		volbar(bx, *y, bw, a->vol, a->muted);
+		snprintf(pct, sizeof(pct), "%d%%", (int)(a->vol * 100 + 0.5));
+		textr(W - pad, *y, hovered(a->val) ? CFgSel : a->muted ? CDim : CFg, a->muted ? "mute" : pct);
 	} else {
 		text(bx, *y, CDim, "unavailable");
 	}
@@ -928,12 +934,12 @@ drawchoice(int *y, const char *label, const char *value, int w, int active, int 
 	text(pad, *y, row == sel ? CFgSel : CDim, label);
 	snprintf(name, sizeof(name) - 4, "%s", value);
 	fit(name, w);
-	text(x, *y, CDim, "<");
-	text(x + 2 * cw + (w - textw(name)) / 2, *y, active ? CFg : CDim, name);
-	textr(xr, *y, CDim, ">");
 	p->prev = (Rect){ x - cw, *y, 3 * cw, lh };
 	p->next = (Rect){ xr - 2 * cw, *y, 3 * cw, lh };
 	p->row = (Rect){ 0, *y, W, lh };
+	text(x, *y, hovered(p->prev) ? CFgSel : CDim, "<");
+	text(x + 2 * cw + (w - textw(name)) / 2, *y, active ? CFg : CDim, name);
+	textr(xr, *y, hovered(p->next) ? CFgSel : CDim, ">");
 	*y += lh;
 }
 
@@ -979,16 +985,16 @@ drawstreams(int *y)
 
 		snprintf(name, sizeof(name) - 4, "%s%s", st->capture ? "in: " : "", st->name);
 		fit(name, nw);
-		mark(*y, RApp + i);
-		text(pad + cw, *y, RApp + i == sel ? CFgSel : st->muted ? CDim : CFg, name);
-		volbar(bx, *y, bw, st->valid ? st->vol : 0, st->muted);
-		if (st->valid) {
-			snprintf(pct, sizeof(pct), "%d%%", (int)(st->vol * 100 + 0.5));
-			textr(W - pad, *y, st->muted ? CDim : CFg, st->muted ? "mute" : pct);
-		}
 		st->label = (Rect){ 0, *y, bx, lh };
 		st->bar = (Rect){ bx, *y, bw, lh };
 		st->val = (Rect){ bx + bw, *y, W - (bx + bw), lh };
+		mark(*y, RApp + i);
+		text(pad + cw, *y, RApp + i == sel || hovered(st->label) ? CFgSel : st->muted ? CDim : CFg, name);
+		volbar(bx, *y, bw, st->valid ? st->vol : 0, st->muted);
+		if (st->valid) {
+			snprintf(pct, sizeof(pct), "%d%%", (int)(st->vol * 100 + 0.5));
+			textr(W - pad, *y, hovered(st->val) ? CFgSel : st->muted ? CDim : CFg, st->muted ? "mute" : pct);
+		}
 		*y += lh;
 	}
 }
@@ -1305,17 +1311,17 @@ drawdevices(int *y)
 		snprintf(meta, sizeof(meta), "  %s %s", d->size, d->fstype);
 		snprintf(name, sizeof(name) - 4, "%s", d->name);
 		fit(name, maxw - textw(meta) > 6 * cw ? maxw - textw(meta) : maxw);
-		text(pad, *y, RDev + i == sel ? CFgSel : CFg, name);
+		d->row = (Rect){ 0, *y, W, 2 * lh };
+		d->act = (Rect){ W - pad - actw - cw, *y, actw + 2 * cw, lh };
+		text(pad, *y, RDev + i == sel || hovered(d->row) ? CFgSel : CFg, name);
 		nw = textw(name);
 		if (nw + textw(meta) <= maxw)
 			text(pad + nw, *y, CDim, meta);
-		textr(W - pad, *y, ac, act);
-		d->act = (Rect){ W - pad - actw - cw, *y, actw + 2 * cw, lh };
+		textr(W - pad, *y, !d->busy && hovered(d->row) ? CFgSel : ac, act);
 		text(pad + cw, *y + lh, CDim, d->mounted ? "mounted" : "target");
 		snprintf(path, sizeof(path) - 4, "%s", d->mounted ? d->mnt : d->target);
 		fit(path, W - 2 * pad - 10 * cw);
 		text(pad + 10 * cw, *y + lh, d->mounted ? COk : CDim, path);
-		d->row = (Rect){ 0, *y, W, 2 * lh };
 		*y += 2 * lh;
 	}
 }
@@ -1949,7 +1955,7 @@ grab(void)
 		nanosleep(&ts, NULL);
 	}
 	for (i = 0; i < 1000; i++) {
-		if (XGrabPointer(dpy, win, False, ButtonPressMask | ButtonReleaseMask | Button1MotionMask, GrabModeAsync, GrabModeAsync,
+		if (XGrabPointer(dpy, win, False, ButtonPressMask | ButtonReleaseMask | PointerMotionMask, GrabModeAsync, GrabModeAsync,
 		                 None, None, CurrentTime) == GrabSuccess)
 			break;
 		nanosleep(&ts, NULL);
@@ -2124,7 +2130,7 @@ main(void)
 
 	wa.override_redirect = True;
 	wa.background_pixel = col[CBg].pixel;
-	wa.event_mask = ExposureMask | KeyPressMask | ButtonPressMask;
+	wa.event_mask = ExposureMask | KeyPressMask | ButtonPressMask | PointerMotionMask;
 	win = XCreateWindow(dpy, root, x, y, W, H, 0, depth, CopyFromParent, vis,
 	                    CWOverrideRedirect | CWBackPixel | CWEventMask, &wa);
 	XSetClassHint(dpy, win, &ch);
@@ -2162,10 +2168,21 @@ main(void)
 				keypress(&ev.xkey);
 			else if (ev.type == ButtonPress)
 				buttonpress(&ev.xbutton);
-			else if (ev.type == MotionNotify && (dragaudio || dragid >= 0)) {
+			else if (ev.type == MotionNotify) {
 				while (XCheckTypedEvent(dpy, MotionNotify, &ev))
 					;
-				drag(ev.xmotion.x);
+				if (dragaudio || dragid >= 0) {
+					drag(ev.xmotion.x);
+				} else {
+					int nx = ev.xmotion.x, ny = ev.xmotion.y;
+
+					if (nx < 0 || ny < 0 || nx >= W || ny >= H)
+						nx = ny = -1;
+					if (nx == hx && ny == hy)
+						continue;
+					hx = nx;
+					hy = ny;
+				}
 			} else if (ev.type == ButtonRelease && ev.xbutton.button == Button1 && (dragaudio || dragid >= 0))
 				dragend();
 			else if (ev.type == ButtonRelease && closing && ev.xbutton.button == (unsigned)closing) {

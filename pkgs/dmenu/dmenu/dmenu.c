@@ -32,7 +32,7 @@
 #define TEXTW(X)              (drw_fontset_getwidth(drw, (X)) + lrpad)
 
 /* enums */
-enum { SchemeNorm, SchemeSel, SchemeOut, SchemeNormHl, SchemeSelHl, SchemeSep, SchemeDim, SchemeLast };
+enum { SchemeNorm, SchemeSel, SchemeOut, SchemeNormHl, SchemeSelHl, SchemeHover, SchemeHoverHl, SchemeSep, SchemeDim, SchemeLast };
 
 struct item {
 	char *text;
@@ -50,8 +50,11 @@ static int lrpad; /* sum of left and right padding */
 static size_t cursor;
 static struct item *items = NULL;
 static struct item *matches, *matchend;
-static struct item *prev, *curr, *next, *sel;
+static struct item *prev, *curr, *next, *sel, *hover;
 static int mon = -1, screen, preview, reqw, bary, closing, replay;
+static char ppath[4096];
+static char **plines;
+static int pnlines, pmaxw, pfocus, psel, pscroll, phover = -1;
 static KeySym togglekey = NoSymbol;
 static const char *delcmd;
 static volatile sig_atomic_t killed;
@@ -206,10 +209,35 @@ releasepopup(void)
 }
 
 static void
+freepreview(void)
+{
+	int i;
+
+	for (i = 0; i < pnlines; i++)
+		free(plines[i]);
+	free(plines);
+	plines = NULL;
+	pnlines = 0;
+	pmaxw = 0;
+	phover = -1;
+	ppath[0] = '\0';
+}
+
+static void
+resetpreview(void)
+{
+	pfocus = 0;
+	psel = 0;
+	pscroll = 0;
+	phover = -1;
+}
+
+static void
 cleanup(void)
 {
 	size_t i;
 
+	freepreview();
 	XUngrabPointer(dpy, CurrentTime);
 	XUngrabKeyboard(dpy, CurrentTime);
 	for (i = 0; i < SchemeLast; i++)
@@ -228,12 +256,15 @@ drawhighlights(struct item *item, int x, int y, int w)
 {
 	char buf[sizeof text];
 	const char *s;
-	int pos[64], k, i, px, cw;
+	int pos[64], k, i, px, cw, scm;
 	size_t len;
 
 	if (!*text || (k = fuzzypos(item->text, text, pos, LENGTH(pos))) <= 0)
 		return;
-	drw_setscheme(drw, scheme[item == sel ? SchemeSelHl : SchemeNormHl]);
+	scm = (item == sel && !pfocus) ? SchemeSelHl
+		: (item == hover || (item == sel && pfocus)) ? SchemeHoverHl
+		: SchemeNormHl;
+	drw_setscheme(drw, scheme[scm]);
 	for (i = 0; i < k; i++) {
 		len = MIN((size_t)pos[i], sizeof buf - 1);
 		memcpy(buf, item->text, len);
@@ -256,14 +287,16 @@ drawitem(struct item *item, int x, int y, int w)
 {
 	int r;
 
-	if (item == sel)
+	if (item == sel && !pfocus)
 		drw_setscheme(drw, scheme[SchemeSel]);
+	else if (item == hover || (item == sel && pfocus))
+		drw_setscheme(drw, scheme[SchemeHover]);
 	else if (item->out)
 		drw_setscheme(drw, scheme[SchemeOut]);
 	else
 		drw_setscheme(drw, scheme[SchemeNorm]);
 	r = drw_text(drw, x, y, w, bh, lrpad / 2, item->text, 0);
-	if (item == sel) {
+	if (item == sel && !pfocus) {
 		drw_setscheme(drw, scheme[SchemeNormHl]);
 		drw_rect(drw, x, y, 3, bh, 1, 0);
 	}
@@ -277,17 +310,54 @@ previeww(void)
 	return (int)((mw - 2 * pad) * previewfrac);
 }
 
+static int
+isimage(const char *path)
+{
+	const char *ext = path ? strrchr(path, '.') : NULL;
+
+	return ext && (!strcmp(ext, ".png") || !strcmp(ext, ".jpg") || !strcmp(ext, ".jpeg"));
+}
+
+static int
+pushpline(int *cap, const char *s)
+{
+	char **tmp;
+	int ncap;
+
+	if (pnlines >= *cap) {
+		ncap = *cap ? *cap * 2 : 64;
+		if (!(tmp = realloc(plines, ncap * sizeof *plines)))
+			return 0;
+		plines = tmp;
+		*cap = ncap;
+	}
+	if (!(plines[pnlines] = strdup(s)))
+		return 0;
+	pnlines++;
+	return 1;
+}
+
 static void
-drawtextfile(const char *path, int x, int y, int w, int h)
+loadpreview(const char *path, int w)
 {
 	char line[1024], seg[1024], *p, *q;
 	FILE *fp;
-	int row = 0, n = h / bh, maxw = w - lrpad;
+	int maxw = w - lrpad, cap = 0;
 
-	if (maxw <= 0 || !(fp = fopen(path, "r")))
+	if (!path || isimage(path) || maxw <= 0) {
+		freepreview();
 		return;
-	drw_setscheme(drw, scheme[SchemeNorm]);
-	while (row < n && fgets(line, sizeof(line), fp)) {
+	}
+	if (!strcmp(ppath, path) && pmaxw == w)
+		return;
+	freepreview();
+	if (!(fp = fopen(path, "r")))
+		return;
+	snprintf(ppath, sizeof ppath, "%s", path);
+	pmaxw = w;
+	psel = 0;
+	pscroll = 0;
+	while (pnlines < 2000 && fgets(line, sizeof line, fp)) {
 		line[strcspn(line, "\n")] = '\0';
 		if (!strncmp(line, "file://", 7))
 			memmove(line, line + 7, strlen(line + 7) + 1);
@@ -295,10 +365,11 @@ drawtextfile(const char *path, int x, int y, int w, int h)
 			if ((unsigned char)*p < ' ')
 				*p = ' ';
 		if (!*line) {
-			row++;
+			if (!pushpline(&cap, ""))
+				break;
 			continue;
 		}
-		for (p = line; *p && row < n; ) {
+		for (p = line; *p && pnlines < 2000; ) {
 			size_t len = 0, next;
 
 			for (q = p; *q; ) {
@@ -318,11 +389,60 @@ drawtextfile(const char *path, int x, int y, int w, int h)
 				break;
 			memcpy(seg, p, len);
 			seg[len] = '\0';
-			drw_text(drw, x, y + row++ * bh, w, bh, lrpad / 2, seg, 0);
+			if (!pushpline(&cap, seg))
+				break;
 			p += len;
 		}
 	}
 	fclose(fp);
+}
+
+static void
+previewmove(int delta)
+{
+	int vis = lines > 0 ? (int)lines : 1;
+
+	if (pnlines <= 0)
+		return;
+	psel += delta;
+	if (psel < 0)
+		psel = 0;
+	if (psel >= pnlines)
+		psel = pnlines - 1;
+	if (psel < pscroll)
+		pscroll = psel;
+	else if (psel >= pscroll + vis)
+		pscroll = psel - vis + 1;
+	if (pscroll < 0)
+		pscroll = 0;
+}
+
+static void
+drawtextfile(const char *path, int x, int y, int w, int h)
+{
+	int row, n = h / bh, idx;
+
+	loadpreview(path, w);
+	if (pnlines <= 0)
+		return;
+	if (psel >= pnlines)
+		psel = pnlines - 1;
+	if (pscroll > pnlines - n)
+		pscroll = MAX(0, pnlines - n);
+	for (row = 0; row < n && pscroll + row < pnlines; row++) {
+		idx = pscroll + row;
+		if (pfocus && idx == psel)
+			drw_setscheme(drw, scheme[SchemeSel]);
+		else if (idx == phover)
+			drw_setscheme(drw, scheme[SchemeHover]);
+		else
+			drw_setscheme(drw, scheme[SchemeNorm]);
+		drw_text(drw, x, y + row * bh, w, bh, lrpad / 2, plines[idx], 0);
+		if (pfocus && idx == psel) {
+			drw_setscheme(drw, scheme[SchemeNormHl]);
+			drw_rect(drw, x, y + row * bh, 3, bh, 1, 0);
+		}
+	}
 }
 
 static void
@@ -519,6 +639,8 @@ match(void)
 			appenditem(v[i], &matches, &matchend);
 	}
 	curr = sel = matches;
+	hover = NULL;
+	resetpreview();
 	calcoffsets();
 }
 
@@ -602,7 +724,7 @@ grabpointer(void)
 	if (embed)
 		return;
 	for (i = 0; i < 1000; i++) {
-		if (XGrabPointer(dpy, win, False, ButtonPressMask | ButtonReleaseMask,
+		if (XGrabPointer(dpy, win, False, ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
 		                 GrabModeAsync, GrabModeAsync, None, None, CurrentTime) == GrabSuccess)
 			return;
 		nanosleep(&ts, NULL);
@@ -871,6 +993,49 @@ keypress(XKeyEvent *ev)
 		}
 	}
 
+	if (pfocus) {
+		switch (ksym) {
+		case XK_Escape:
+		case XK_Left:
+		case XK_KP_Left:
+		case XK_h:
+			pfocus = 0;
+			goto draw;
+		case XK_Up:
+		case XK_KP_Up:
+		case XK_k:
+			previewmove(-1);
+			goto draw;
+		case XK_Down:
+		case XK_KP_Down:
+		case XK_j:
+			previewmove(+1);
+			goto draw;
+		case XK_Prior:
+		case XK_KP_Prior:
+			previewmove(-(int)(lines > 0 ? lines : 1));
+			goto draw;
+		case XK_Next:
+		case XK_KP_Next:
+			previewmove((int)(lines > 0 ? lines : 1));
+			goto draw;
+		case XK_Home:
+		case XK_KP_Home:
+			previewmove(-pnlines);
+			goto draw;
+		case XK_End:
+		case XK_KP_End:
+			previewmove(pnlines);
+			goto draw;
+		case XK_Return:
+		case XK_KP_Enter:
+			break;
+		default:
+			pfocus = 0;
+			break;
+		}
+	}
+
 	switch(ksym) {
 	default:
 insert:
@@ -966,6 +1131,13 @@ insert:
 			cursor = nextrune(+1);
 			break;
 		}
+		if (preview && lines > 0 && sel && sel->path) {
+			loadpreview(sel->path, previeww() - 1 - pad / 2);
+			if (pnlines > 0) {
+				pfocus = 1;
+				goto draw;
+			}
+		}
 		if (lines > 0)
 			return;
 		/* fallthrough */
@@ -1039,10 +1211,54 @@ readstdin(void)
 }
 
 static void
+confirm(void)
+{
+	if (!sel)
+		return;
+	if (sel->path)
+		printf("%s\t%s\n", sel->text, sel->path);
+	else
+		puts(sel->text);
+	cleanup();
+	exit(0);
+}
+
+static void
+motionnotify(XMotionEvent *ev)
+{
+	XEvent e;
+	struct item *item, *nh = NULL;
+	int x, y, iw = mw - 2 * pad, lw, ly = pad + bh + sep, r, nph = -1;
+
+	while (XCheckTypedEvent(dpy, MotionNotify, &e))
+		*ev = e.xmotion;
+	x = ev->x;
+	y = ev->y;
+	if (lines > 0 && y >= ly && y < ly + (int)lines * bh) {
+		lw = preview ? iw - previeww() - pad / 2 : iw;
+		r = (y - ly) / bh;
+		if (x >= pad && x < pad + lw) {
+			for (item = curr; item && item != next && r > 0; item = item->right, r--)
+				;
+			if (item && item != next)
+				nh = item;
+		} else if (preview && pnlines > 0 && x >= pad + lw + pad / 2 && x < mw - pad) {
+			if (pscroll + r < pnlines)
+				nph = pscroll + r;
+		}
+	}
+	if (nh != hover || nph != phover) {
+		hover = nh;
+		phover = nph;
+		drawmenu();
+	}
+}
+
+static void
 buttonpress(XButtonEvent *ev)
 {
 	struct item *item;
-	int x = ev->x, y = ev->y, b = ev->button, iw = mw - 2 * pad, lw, r;
+	int x = ev->x, y = ev->y, b = ev->button, iw = mw - 2 * pad, lw, ly = pad + bh + sep, r, idx;
 
 	if (x < 0 || y < 0 || x >= mw || y >= mh) {
 		if (b <= Button3) {
@@ -1051,39 +1267,55 @@ buttonpress(XButtonEvent *ev)
 		}
 		return;
 	}
-	if (b == Button4) {
-		if (sel && sel->left && (sel = sel->left)->right == curr) {
-			curr = prev;
-			calcoffsets();
+	lw = preview ? iw - previeww() - pad / 2 : iw;
+	if (b == Button4 || b == Button5) {
+		int delta = b == Button4 ? -1 : +1;
+
+		if (preview && pnlines > 0 && (pfocus || x >= pad + lw + pad / 2)) {
+			previewmove(delta);
+			drawmenu();
+			return;
 		}
-		drawmenu();
-		return;
-	}
-	if (b == Button5) {
-		if (sel && sel->right && (sel = sel->right) == next) {
+		if (delta < 0) {
+			if (sel && sel->left && (sel = sel->left)->right == curr) {
+				curr = prev;
+				calcoffsets();
+			}
+		} else if (sel && sel->right && (sel = sel->right) == next) {
 			curr = next;
 			calcoffsets();
 		}
+		resetpreview();
 		drawmenu();
 		return;
 	}
-	if (b != Button1 || lines <= 0)
+	if (b != Button1 || lines <= 0 || y < ly || y >= ly + (int)lines * bh)
 		return;
-	lw = preview ? iw - previeww() - pad / 2 : iw;
-	if (x < pad || x >= pad + lw || y < pad + bh + sep)
+	r = (y - ly) / bh;
+	if (x >= pad && x < pad + lw) {
+		for (item = curr; item && item != next && r > 0; item = item->right, r--)
+			;
+		if (!item || item == next)
+			return;
+		if (item == sel && !pfocus)
+			confirm();
+		sel = item;
+		resetpreview();
+		drawmenu();
 		return;
-	r = (y - (pad + bh + sep)) / bh;
-	for (item = curr; item && item != next && r > 0; item = item->right, r--)
-		;
-	if (!item || item == next)
-		return;
-	sel = item;
-	if (sel->path)
-		printf("%s\t%s\n", sel->text, sel->path);
-	else
-		puts(sel->text);
-	cleanup();
-	exit(0);
+	}
+	if (preview && x >= pad + lw + pad / 2 && x < mw - pad) {
+		if (sel && sel->path)
+			loadpreview(sel->path, previeww() - 1 - pad / 2);
+		idx = pscroll + r;
+		if (pnlines <= 0 || idx >= pnlines)
+			return;
+		if (pfocus && idx == psel)
+			confirm();
+		pfocus = 1;
+		psel = idx;
+		drawmenu();
+	}
 }
 
 static void
@@ -1142,6 +1374,9 @@ run(void)
 				break;
 			case ButtonRelease:
 				buttonrelease(&ev.xbutton);
+				break;
+			case MotionNotify:
+				motionnotify(&ev.xmotion);
 				break;
 			case SelectionNotify:
 				if (ev.xselection.property == utf8)
@@ -1243,7 +1478,7 @@ setup(void)
 	/* create menu window */
 	swa.override_redirect = True;
 	swa.background_pixel = scheme[SchemeNorm][ColBg].pixel;
-	swa.event_mask = ExposureMask | KeyPressMask | ButtonPressMask | ButtonReleaseMask | VisibilityChangeMask;
+	swa.event_mask = ExposureMask | KeyPressMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask | VisibilityChangeMask;
 	win = XCreateWindow(dpy, root, x, y, mw, mh, embed ? 0 : border,
 	                    CopyFromParent, CopyFromParent, CopyFromParent,
 	                    CWOverrideRedirect | CWBackPixel | CWEventMask, &swa);

@@ -1,10 +1,12 @@
 static const char *colors[SchemeLast][2] = {
-	[SchemeNorm]   = { "#c8d3f5", "#15161e" },
-	[SchemeSel]    = { "#e0e6ff", "#2d2f3b" },
-	[SchemeOut]    = { "#15161e", "#82aaff" },
-	[SchemeNormHl] = { "#82aaff", "#15161e" },
-	[SchemeSelHl]  = { "#9ab8ff", "#2d2f3b" },
-	[SchemeSep]    = { "#2d2f3b", "#15161e" },
-	[SchemeDim]    = { "#9fa6be", "#15161e" },
+	[SchemeNorm]    = { "#eaecef", "#1f2026" },
+	[SchemeSel]     = { "#ffffff", "#2e303a" },
+	[SchemeOut]     = { "#1f2026", "#7aa2f7" },
+	[SchemeNormHl]  = { "#7aa2f7", "#1f2026" },
+	[SchemeSelHl]   = { "#9ab8ff", "#2e303a" },
+	[SchemeHover]   = { "#ffffff", "#272931" },
+	[SchemeHoverHl] = { "#7aa2f7", "#272931" },
+	[SchemeSep]     = { "#2e303a", "#1f2026" },
+	[SchemeDim]     = { "#bfc2cb", "#1f2026" },
 };
-static const char *bordercolor = "#82aaff";
+static const char *bordercolor = "#7aa2f7";

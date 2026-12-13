@@ -1,4 +1,4 @@
-const sheet = "data:text/css,html:root{background-color:light-dark(%23ffffff,%2315161e)}";
+const sheet = "data:text/css,html:root{background-color:light-dark(%23ffffff,%231f2026)}";
 const done = new WeakSet();
 
 function clear(win, el) {

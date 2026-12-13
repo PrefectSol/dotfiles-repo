@@ -1,5 +1,5 @@
 title-text: ""
-desktop-color: "#15161e"
+desktop-color: "#1f2026"
 terminal-font: "Mono Regular 32"
 terminal-left: "0"
 terminal-top: "0"
@@ -21,8 +21,8 @@ terminal-border: "0"
   width = 716
   height = @MENU_H@
   item_font = "Mono Regular 32"
-  item_color = "#c8d3f5"
-  selected_item_color = "#e0e6ff"
+  item_color = "#eaecef"
+  selected_item_color = "#ffffff"
   item_height = 48
   item_spacing = 12
   item_padding = 0
@@ -40,7 +40,7 @@ terminal-border: "0"
   align = "center"
   id = "__timeout__"
   text = "booting in %d seconds"
-  color = "#6c6f7a"
+  color = "#8a8f9e"
   font = "Mono Regular 32"
 }
 
@@ -49,7 +49,7 @@ terminal-border: "0"
   top = 100%-72
   width = 76
   text = "boot"
-  color = "#c8d3f5"
+  color = "#eaecef"
   font = "Mono Regular 32"
 }
 
@@ -58,7 +58,7 @@ terminal-border: "0"
   top = 100%-72
   width = 95
   text = "enter"
-  color = "#82aaff"
+  color = "#7aa2f7"
   font = "Mono Regular 32"
 }
 
@@ -67,7 +67,7 @@ terminal-border: "0"
   top = 100%-72
   width = 76
   text = "edit"
-  color = "#c8d3f5"
+  color = "#eaecef"
   font = "Mono Regular 32"
 }
 
@@ -76,7 +76,7 @@ terminal-border: "0"
   top = 100%-72
   width = 19
   text = "e"
-  color = "#82aaff"
+  color = "#7aa2f7"
   font = "Mono Regular 32"
 }
 
@@ -85,7 +85,7 @@ terminal-border: "0"
   top = 100%-72
   width = 133
   text = "console"
-  color = "#c8d3f5"
+  color = "#eaecef"
   font = "Mono Regular 32"
 }
 
@@ -94,6 +94,6 @@ terminal-border: "0"
   top = 100%-72
   width = 19
   text = "c"
-  color = "#82aaff"
+  color = "#7aa2f7"
   font = "Mono Regular 32"
 }

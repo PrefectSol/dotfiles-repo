@@ -75,6 +75,9 @@
 		background: var(--d-page) !important;
 		box-shadow: inset 0 1px var(--d-bg) !important;
 	}
+	:root[distro-opaque] #tabbrowser-tabpanels {
+		background: #ffffff !important;
+	}
 	#navigator-toolbox::after {
 		display: none !important;
 	}
@@ -218,7 +221,7 @@
 	}
 	.tabbrowser-tab[selected] .tab-background {
 		background: var(--d-sel) !important;
-		box-shadow: inset 0 2px 0 var(--d-acc) !important;
+		box-shadow: inset 0 -2px 0 var(--d-acc) !important;
 	}
 	.tabbrowser-tab .tab-content {
 		min-height: 34px !important;
