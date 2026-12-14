@@ -24,6 +24,13 @@ end
 
 function Linemode:info() return size(self._file) end
 
+function Preview:redraw()
+	if self._tab.preview.folder then
+		return {}
+	end
+	return { ui.Text(""):area(self._area):bg("#191a20") }
+end
+
 function Status:info()
 	local h = self._current.hovered
 	if not h then

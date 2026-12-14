@@ -370,19 +370,23 @@ loadpreview(const char *path, int w)
 			continue;
 		}
 		for (p = line; *p && pnlines < 2000; ) {
-			size_t len = 0, next;
+			size_t len = 0, clen;
+			int curw = 0, cw;
+			char ch[8];
 
 			for (q = p; *q; ) {
 				const char *s = q;
 				nextcp(&s);
-				next = (size_t)(s - p);
-				if (next >= sizeof seg)
+				clen = (size_t)(s - q);
+				if (len + clen >= sizeof seg || clen >= sizeof ch)
 					break;
-				memcpy(seg, p, next);
-				seg[next] = '\0';
-				if (len && (int)drw_fontset_getwidth(drw, seg) > maxw)
+				memcpy(ch, q, clen);
+				ch[clen] = '\0';
+				cw = (int)drw_fontset_getwidth(drw, ch);
+				if (len && curw + cw > maxw)
 					break;
-				len = next;
+				curw += cw;
+				len += clen;
 				q = (char *)s;
 			}
 			if (!len)
@@ -734,11 +738,15 @@ grabpointer(void)
 static int
 statusarea(int x, int y)
 {
-	Atom prop = XInternAtom(dpy, "_DWM_BLOCKS", False), type;
+	static Atom prop;
+	Atom type;
 	unsigned long n, after, i;
 	unsigned char *data = NULL;
 	int fmt, hit = 0;
 	long *v;
+
+	if (!prop)
+		prop = XInternAtom(dpy, "_DWM_BLOCKS", False);
 
 	if (y >= bary || XGetWindowProperty(dpy, root, prop, 0, 96, False, XA_CARDINAL, &type, &fmt,
 	                                    &n, &after, &data) != Success || !data)

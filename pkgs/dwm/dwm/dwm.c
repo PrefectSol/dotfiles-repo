@@ -1441,6 +1441,8 @@ movemouse(const Arg *arg)
 			handler[ev.type](&ev);
 			break;
 		case MotionNotify:
+			while (XCheckTypedEvent(dpy, MotionNotify, &ev))
+				;
 			if ((ev.xmotion.time - lasttime) <= (1000 / refreshrate))
 				continue;
 			lasttime = ev.xmotion.time;
@@ -1642,7 +1644,7 @@ resizeclient(Client *c, int x, int y, int w, int h)
 	wc.border_width = c->bw;
 	XConfigureWindow(dpy, c->win, CWX|CWY|CWWidth|CWHeight|CWBorderWidth, &wc);
 	configure(c);
-	XSync(dpy, False);
+	XFlush(dpy);
 }
 
 static int
@@ -1725,7 +1727,9 @@ resizemouse(const Arg *arg)
 			handler[ev.type](&ev);
 			break;
 		case MotionNotify:
-			if ((ev.xmotion.time - lasttime) <= (1000 / refreshrate))
+			while (XCheckTypedEvent(dpy, MotionNotify, &ev))
+				;
+			if ((ev.xmotion.time - lasttime) <= 16)
 				continue;
 			lasttime = ev.xmotion.time;
 			if (!floating) {

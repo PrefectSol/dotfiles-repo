@@ -1077,17 +1077,20 @@ meminfo(unsigned long long *total, unsigned long long *avail, unsigned long long
 static int
 packages(void)
 {
+	static int cached = -1;
 	struct dirent *e;
 	DIR *d;
 	int n = 0;
 
+	if (cached >= 0)
+		return cached;
 	if (!(d = opendir("/var/lib/pacman/local")))
 		return 0;
 	while ((e = readdir(d)))
 		if (e->d_name[0] != '.' && e->d_type == DT_DIR)
 			n++;
 	closedir(d);
-	return n;
+	return cached = n;
 }
 
 static int
@@ -1109,30 +1112,36 @@ processes(void)
 static void
 cpumodel(char *b, size_t n)
 {
+	static char cached[128];
 	static const char *junk[] = { "(R)", "(TM)", "(tm)" };
 	char line[256], *p, *q;
 	FILE *fp;
 	size_t i, k;
 
-	snprintf(b, n, "cpu");
-	if (!(fp = fopen("/proc/cpuinfo", "r")))
+	if (cached[0]) {
+		snprintf(b, n, "%s", cached);
 		return;
-	while (fgets(line, sizeof(line), fp))
-		if (!strncmp(line, "model name", 10) && (p = strchr(line, ':'))) {
-			p[strcspn(p, "\n")] = '\0';
-			for (i = 0; i < sizeof(junk) / sizeof(*junk); i++)
-				while ((q = strstr(p, junk[i])))
-					memmove(q, q + strlen(junk[i]), strlen(q + strlen(junk[i])) + 1);
-			for (p++, q = p, k = 0; *q; q++)
-				if (*q != ' ' || (k && p[k - 1] != ' '))
-					p[k++] = *q;
-			while (k && p[k - 1] == ' ')
-				k--;
-			p[k] = '\0';
-			snprintf(b, n, "%s", p);
-			break;
-		}
-	fclose(fp);
+	}
+	snprintf(cached, sizeof(cached), "cpu");
+	if ((fp = fopen("/proc/cpuinfo", "r"))) {
+		while (fgets(line, sizeof(line), fp))
+			if (!strncmp(line, "model name", 10) && (p = strchr(line, ':'))) {
+				p[strcspn(p, "\n")] = '\0';
+				for (i = 0; i < sizeof(junk) / sizeof(*junk); i++)
+					while ((q = strstr(p, junk[i])))
+						memmove(q, q + strlen(junk[i]), strlen(q + strlen(junk[i])) + 1);
+				for (p++, q = p, k = 0; *q; q++)
+					if (*q != ' ' || (k && p[k - 1] != ' '))
+						p[k++] = *q;
+				while (k && p[k - 1] == ' ')
+					k--;
+				p[k] = '\0';
+				snprintf(cached, sizeof(cached), "%s", p);
+				break;
+			}
+		fclose(fp);
+	}
+	snprintf(b, n, "%s", cached);
 }
 
 static void
@@ -1735,11 +1744,15 @@ streamclick(int b, int x, int y)
 static int
 statusarea(int x, int y)
 {
-	Atom prop = XInternAtom(dpy, "_DWM_BLOCKS", False), type;
+	static Atom prop;
+	Atom type;
 	unsigned long n, after, i;
 	unsigned char *data = NULL;
 	int fmt, hit = 0;
 	long *v;
+
+	if (!prop)
+		prop = XInternAtom(dpy, "_DWM_BLOCKS", False);
 
 	if (y >= bary || XGetWindowProperty(dpy, root, prop, 0, 96, False, XA_CARDINAL, &type, &fmt,
 	                                    &n, &after, &data) != Success || !data)
