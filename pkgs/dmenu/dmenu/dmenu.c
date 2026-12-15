@@ -1406,6 +1406,31 @@ run(void)
 	exit(1);
 }
 
+static int
+barbottom(int mx, int my, int mw, int mh)
+{
+	Window r, p, *c = NULL;
+	XWindowAttributes a;
+	XClassHint h;
+	unsigned int n, i;
+	int bottom = my;
+
+	if (!XQueryTree(dpy, root, &r, &p, &c, &n))
+		return bottom;
+	for (i = 0; i < n; i++) {
+		if (!XGetWindowAttributes(dpy, c[i], &a) || a.map_state != IsViewable || !XGetClassHint(dpy, c[i], &h))
+			continue;
+		if (h.res_class && !strcmp(h.res_class, "dwm") &&
+		    a.x >= mx && a.x < mx + mw && a.y >= my && a.y < my + mh && a.y + a.height > bottom)
+			bottom = a.y + a.height;
+		XFree(h.res_name);
+		XFree(h.res_class);
+	}
+	if (c)
+		XFree(c);
+	return bottom;
+}
+
 static void
 setup(void)
 {
@@ -1464,9 +1489,9 @@ setup(void)
 		int ox = info[i].x_org, oy = info[i].y_org;
 
 		mw = MIN(sw - 2 * (gap + inset) - 2 * border, reqw > 0 ? reqw : maxwidth);
+		bary = barbottom(ox, oy, sw, sh);
 		x = ox + gap + inset;
-		y = oy + (topbar ? bh + 2 * gap + inset : sh - mh - gap - inset - 2 * border);
-		bary = oy + bh + gap;
+		y = topbar ? bary + gap + inset : oy + sh - mh - gap - inset - 2 * border;
 		XFree(info);
 	} else
 #endif
@@ -1475,9 +1500,9 @@ setup(void)
 			die("could not get embedding window attributes: 0x%lx",
 			    parentwin);
 		mw = MIN(wa.width - 2 * (gap + inset) - 2 * border, reqw > 0 ? reqw : maxwidth);
+		bary = barbottom(0, 0, wa.width, wa.height);
 		x = gap + inset;
-		y = topbar ? bh + 2 * gap + inset : wa.height - mh - gap - inset - 2 * border;
-		bary = bh + gap;
+		y = topbar ? bary + gap + inset : wa.height - mh - gap - inset - 2 * border;
 	}
 	promptw = (prompt && *prompt) ? MAX(TEXTW(prompt), (int)(promptchars * drw_fontset_getwidth(drw, "0")) + lrpad) : 0;
 	inputw = mw / 3; /* input width: ~33% of monitor width */
