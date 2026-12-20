@@ -213,7 +213,7 @@ set highlight-active-color "{c("acchl")}"
 
 
 def panel():
-    order = [0, "sel", 7, 15, 8, "acc", 15, 2, 1, 3, 5]
+    order = [0, "sel", 7, 15, 8, "acc", "acchl", 2, 1, 3, 5]
     body = "static const char *colors[] = {\n" + "".join(f'\t"{c(k)}",\n' for k in order) + "};\n"
     with open(os.path.join(repo, "pkgs/distro-panel/panel/colors.h"), "w") as f:
         f.write(body)

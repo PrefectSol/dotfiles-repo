@@ -11,8 +11,10 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <ifaddrs.h>
+#include <math.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <pulse/pulseaudio.h>
 #include <pwd.h>
 #include <signal.h>
 #include <stdio.h>
@@ -35,7 +37,7 @@
 #define SETVOL "wpctl set-volume -l " STR(VOLMAX) " "
 
 enum { CBg, CSel, CFg, CFgSel, CDim, CAccent, CHead, COk, CErr, CWarn, CMag, CLast };
-enum { RTabs, RCal, RLang, RCaps, ROut, RVol, RIn, RMic, RApp };
+enum { RTabs, RCal, RLang, RCaps, RIn, RMic, ROut, RVol, RApp };
 #define RDev (RApp + 12)
 enum { PVitals, PSound, PDatesys, PDevices, PLast };
 
@@ -45,7 +47,7 @@ typedef struct {
 
 typedef struct {
 	const char *node;
-	float vol;
+	float vol, peak;
 	int muted, valid;
 	Rect label, bar, val;
 } Audio;
@@ -65,6 +67,9 @@ static Pixmap buf;
 static GC gc;
 static XftDraw *xd;
 static XftFont *font;
+static XftFont *fonts[16];
+static int nfonts;
+static FcPattern *fpat;
 static XftColor col[CLast];
 static int W, H, cw, lh, pad, tshift, vcol;
 static volatile sig_atomic_t running = 1;
@@ -91,7 +96,7 @@ typedef struct {
 
 typedef struct {
 	int id, capture, muted, valid;
-	float vol;
+	float vol, peak;
 	char name[64];
 	Rect label, bar, val;
 } Stream;
@@ -111,8 +116,8 @@ static int ndevs;
 static char busydev[64];
 static Audio *dragaudio;
 static int dragid = -1;
-static char gpuname[96];
-static int gpuutil = -1, gpumemused, gpumemtotal, gputemp, gpuclock, gpuclockmax;
+static char gpuname[96], netname[128];
+static int gpuutil = -1, gpumemused, gpumemtotal, gputemp, gpuclock, gpuclockmax, aurpkgs = -1;
 
 
 typedef struct {
@@ -121,16 +126,33 @@ typedef struct {
 	Device devs[16];
 	int nsinks, nsources, nstreams, ndevs;
 	Audio sink, source;
-	char gpuname[96];
-	int gpuutil, gpumemused, gpumemtotal, gputemp, gpuclock, gpuclockmax;
+	char gpuname[96], netname[128];
+	int gpuutil, gpumemused, gpumemtotal, gputemp, gpuclock, gpuclockmax, aurpkgs;
 } Poll;
 
 static Poll ready;
 static pthread_mutex_t plock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t pcond = PTHREAD_COND_INITIALIZER;
-static int pfd[2], fresh, kicked, regrab, shot, shotticks, handing;
+static int pfd[2], mfd[2], fresh, kicked, regrab, shot, shotticks, handing;
+
+typedef struct {
+	int pwid;
+	uint32_t paidx;
+	float peak;
+	pa_stream *st;
+} PeakSlot;
+
+static pa_threaded_mainloop *paml;
+static pa_context *pactx;
+static pa_stream *pasink, *pasrc;
+static float sinkpeak, srcpeak;
+static PeakSlot pslots[12];
+static int npslots, peakon;
+static pthread_mutex_t mlock = PTHREAD_MUTEX_INITIALIZER;
 
 static void place(int *x, int *y);
+static void meterapply(void);
+static int physical(const char *iface);
 
 static void
 die(const char *msg)
@@ -159,23 +181,123 @@ hovered(Rect r)
 }
 
 static int
+utf8dec(const char *s, FcChar32 *cp)
+{
+	unsigned char c = (unsigned char)s[0];
+
+	if (c < 0x80) {
+		*cp = c;
+		return 1;
+	}
+	if ((c & 0xE0) == 0xC0 && (s[1] & 0xC0) == 0x80) {
+		*cp = ((FcChar32)(c & 0x1F) << 6) | (s[1] & 0x3F);
+		return 2;
+	}
+	if ((c & 0xF0) == 0xE0 && (s[1] & 0xC0) == 0x80 && (s[2] & 0xC0) == 0x80) {
+		*cp = ((FcChar32)(c & 0x0F) << 12) | ((FcChar32)(s[1] & 0x3F) << 6) | (s[2] & 0x3F);
+		return 3;
+	}
+	if ((c & 0xF8) == 0xF0 && (s[1] & 0xC0) == 0x80 && (s[2] & 0xC0) == 0x80 && (s[3] & 0xC0) == 0x80) {
+		*cp = ((FcChar32)(c & 0x07) << 18) | ((FcChar32)(s[1] & 0x3F) << 12) |
+		      ((FcChar32)(s[2] & 0x3F) << 6) | (s[3] & 0x3F);
+		return 4;
+	}
+	*cp = 0xFFFD;
+	return 1;
+}
+
+static XftFont *
+glyphfont(FcChar32 cp)
+{
+	FcPattern *pat, *match;
+	FcCharSet *cs;
+	FcResult res;
+	XftFont *f;
+	int i;
+
+	for (i = 0; i < nfonts; i++)
+		if (XftCharExists(dpy, fonts[i], cp))
+			return fonts[i];
+	if (!fpat || nfonts >= (int)(sizeof(fonts) / sizeof(fonts[0])))
+		return font;
+	pat = FcPatternDuplicate(fpat);
+	cs = FcCharSetCreate();
+	FcCharSetAddChar(cs, cp);
+	FcPatternAddCharSet(pat, FC_CHARSET, cs);
+	FcPatternAddBool(pat, FC_SCALABLE, FcTrue);
+	FcConfigSubstitute(NULL, pat, FcMatchPattern);
+	FcDefaultSubstitute(pat);
+	match = XftFontMatch(dpy, screen, pat, &res);
+	FcCharSetDestroy(cs);
+	FcPatternDestroy(pat);
+	if (!match)
+		return font;
+	f = XftFontOpenPattern(dpy, match);
+	if (!f) {
+		FcPatternDestroy(match);
+		return font;
+	}
+	if (XftCharExists(dpy, f, cp)) {
+		fonts[nfonts++] = f;
+		return f;
+	}
+	XftFontClose(dpy, f);
+	return font;
+}
+
+static int
 textw(const char *s)
 {
 	XGlyphInfo ext;
+	XftFont *cur = NULL, *f;
+	const char *p = s, *run = s;
+	FcChar32 cp;
+	int w = 0, len;
 
-	XftTextExtentsUtf8(dpy, font, (const FcChar8 *)s, strlen(s), &ext);
-	return ext.xOff;
+	while (*p) {
+		len = utf8dec(p, &cp);
+		f = glyphfont(cp);
+		if (cur && f != cur) {
+			XftTextExtentsUtf8(dpy, cur, (const FcChar8 *)run, p - run, &ext);
+			w += ext.xOff;
+			run = p;
+		}
+		cur = f;
+		p += len;
+	}
+	if (cur && p > run) {
+		XftTextExtentsUtf8(dpy, cur, (const FcChar8 *)run, p - run, &ext);
+		w += ext.xOff;
+	}
+	return w;
 }
 
 static void
 text(int x, int y, int c, const char *s)
 {
+	XGlyphInfo ext;
+	XftFont *cur = NULL, *f;
+	const char *p = s, *run = s;
+	FcChar32 cp;
 	int fh = font->ascent + font->descent;
+	int by = y + (lh - fh) / 2 + font->ascent - tshift, len;
 
 	if (!painting)
 		return;
-	XftDrawStringUtf8(xd, &col[c], font, x, y + (lh - fh) / 2 + font->ascent - tshift,
-	                  (const FcChar8 *)s, strlen(s));
+	while (*p) {
+		len = utf8dec(p, &cp);
+		f = glyphfont(cp);
+		if (cur && f != cur) {
+			XftDrawStringUtf8(xd, &col[c], cur, x, by, (const FcChar8 *)run, p - run);
+			XftTextExtentsUtf8(dpy, cur, (const FcChar8 *)run, p - run, &ext);
+			x += ext.xOff;
+			run = p;
+		}
+		cur = f;
+		p += len;
+	}
+	if (cur && p > run)
+		XftDrawStringUtf8(xd, &col[c], cur, x, by, (const FcChar8 *)run, p - run);
 }
 
 static void
@@ -271,7 +393,7 @@ audiostatus(Poll *d)
 {
 	char line[512], *p, *q, *e;
 	FILE *fp;
-	int section = 0, inaudio = 0, indent, top = -1, i;
+	int section = 0, inaudio = 0, indent, top = -1, i, j, active[12] = { 0 }, skip = 0;
 	Node *n;
 
 	d->nsinks = d->nsources = d->nstreams = 0;
@@ -295,6 +417,7 @@ audiostatus(Poll *d)
 		} else if (strstr(line, "Streams:")) {
 			section = 3;
 			top = -1;
+			skip = 0;
 			continue;
 		} else if (strstr(line, "Devices:") || strstr(line, "Filters:")) {
 			section = 0;
@@ -312,18 +435,30 @@ audiostatus(Poll *d)
 				break;
 		if (section == 3) {
 			if (top >= 0 && indent > top) {
-				if (d->nstreams && strstr(q, " < "))
-					d->streams[d->nstreams - 1].capture = 1;
+				if (!skip && d->nstreams) {
+					if (strstr(q, " < "))
+						d->streams[d->nstreams - 1].capture = 1;
+					if (strstr(q, "[active]") || strstr(q, "[paused]"))
+						active[d->nstreams - 1] = 1;
+				}
 				continue;
 			}
 			top = indent;
-			if (d->nstreams >= (int)(sizeof(d->streams) / sizeof(d->streams[0])))
-				continue;
-			d->streams[d->nstreams].id = atoi(p);
-			d->streams[d->nstreams].capture = 0;
+			skip = 0;
 			q += 2;
 			while (*q == ' ')
 				q++;
+			if (!strncmp(q, "distro-panel", 12)) {
+				skip = 1;
+				continue;
+			}
+			if (d->nstreams >= (int)(sizeof(d->streams) / sizeof(d->streams[0]))) {
+				skip = 1;
+				continue;
+			}
+			d->streams[d->nstreams].id = atoi(p);
+			d->streams[d->nstreams].capture = 0;
+			active[d->nstreams] = 0;
 			snprintf(d->streams[d->nstreams].name, sizeof(d->streams[d->nstreams].name), "%s", q);
 			for (i = (int)strlen(d->streams[d->nstreams].name) - 1; i >= 0 && (d->streams[d->nstreams].name[i] == ' ' || d->streams[d->nstreams].name[i] == '\n'); i--)
 				d->streams[d->nstreams].name[i] = '\0';
@@ -348,6 +483,14 @@ audiostatus(Poll *d)
 			n->name[i] = '\0';
 	}
 	pclose(fp);
+	for (i = 0, j = 0; i < d->nstreams; i++) {
+		if (!active[i])
+			continue;
+		if (j != i)
+			d->streams[j] = d->streams[i];
+		j++;
+	}
+	d->nstreams = j;
 	for (i = 0; i < d->nstreams; i++) {
 		char id[16];
 
@@ -505,6 +648,77 @@ pollonce(Poll *d, int gpu)
 		gpuread(d);
 }
 
+static void
+readaur(Poll *d)
+{
+	FILE *fp;
+	char line[256];
+	int m = 0;
+
+	if ((fp = popen("pacman -Qm 2>/dev/null", "r"))) {
+		while (fgets(line, sizeof(line), fp))
+			if (line[0] && line[0] != '\n')
+				m++;
+		pclose(fp);
+	}
+	d->aurpkgs = m;
+}
+
+static void
+readnetname(Poll *d)
+{
+	static const char *junk[] = { "Semiconductor Co., Ltd.", "Corporation", "Controller", "Inc." };
+	char path[256], link[256], cmd[320], line[256], *slot, *p, *q;
+	struct dirent *e;
+	DIR *dir;
+	FILE *fp;
+	ssize_t r;
+	size_t i, k;
+
+	d->netname[0] = '\0';
+	if (!(dir = opendir("/sys/class/net")))
+		return;
+	while ((e = readdir(dir))) {
+		if (e->d_name[0] == '.' || !physical(e->d_name))
+			continue;
+		snprintf(path, sizeof(path), "/sys/class/net/%s/device", e->d_name);
+		if ((r = readlink(path, link, sizeof(link) - 1)) <= 0)
+			continue;
+		link[r] = '\0';
+		slot = strrchr(link, '/');
+		slot = slot ? slot + 1 : link;
+		snprintf(cmd, sizeof(cmd), "lspci -s %s 2>/dev/null", slot);
+		if ((fp = popen(cmd, "r"))) {
+			if (fgets(line, sizeof(line), fp)) {
+				line[strcspn(line, "\n")] = '\0';
+				p = strstr(line, ": ");
+				if (p && (q = strstr(p + 2, ": ")))
+					p = q + 2;
+				else if (p)
+					p += 2;
+				else
+					p = line;
+				if ((q = strstr(p, " (rev ")))
+					*q = '\0';
+				for (i = 0; i < sizeof(junk) / sizeof(*junk); i++)
+					while ((q = strstr(p, junk[i])))
+						memmove(q, q + strlen(junk[i]), strlen(q + strlen(junk[i])) + 1);
+				for (q = p, k = 0; *q; q++)
+					if (*q != ' ' || (k && p[k - 1] != ' '))
+						p[k++] = *q;
+				while (k && p[k - 1] == ' ')
+					k--;
+				p[k] = '\0';
+				snprintf(d->netname, sizeof(d->netname), "%s", p);
+			}
+			pclose(fp);
+		}
+		if (d->netname[0])
+			break;
+	}
+	closedir(dir);
+}
+
 static void *
 poller(void *arg)
 {
@@ -516,6 +730,7 @@ poller(void *arg)
 	w.sink.node = SINK;
 	w.source.node = SOURCE;
 	w.gpuutil = -1;
+	w.aurpkgs = -1;
 	for (;;) {
 		pthread_mutex_lock(&plock);
 		if (!kicked) {
@@ -525,6 +740,10 @@ poller(void *arg)
 		}
 		kicked = 0;
 		pthread_mutex_unlock(&plock);
+		if (w.aurpkgs < 0) {
+			readaur(&w);
+			readnetname(&w);
+		}
 		pollonce(&w, n++ % 2 == 0);
 		pthread_mutex_lock(&plock);
 		ready = w;
@@ -543,6 +762,248 @@ kick(void)
 	kicked = 1;
 	pthread_cond_signal(&pcond);
 	pthread_mutex_unlock(&plock);
+}
+
+static void
+pareadcb(pa_stream *s, size_t nbytes, void *ud)
+{
+	const void *data = NULL;
+	size_t len = 0;
+	float *dst = ud, v = 0, old, cur, diff;
+
+	(void)nbytes;
+	if (pa_stream_peek(s, &data, &len) < 0)
+		return;
+	if (data && len >= sizeof(float)) {
+		v = ((const float *)data)[len / sizeof(float) - 1];
+		if (v < 0)
+			v = -v;
+		if (v > 1.0f)
+			v = 1.0f;
+	}
+	if (len > 0)
+		pa_stream_drop(s);
+	pthread_mutex_lock(&mlock);
+	old = *dst;
+	cur = v >= old ? v : old * 0.65f + v * 0.35f;
+	if (cur < 0.0002f)
+		cur = 0.0f;
+	*dst = cur;
+	pthread_mutex_unlock(&mlock);
+	diff = cur - old;
+	if (diff < 0)
+		diff = -diff;
+	if (diff > 0.0005f || ((old > 0) != (cur > 0))) {
+		if (write(mfd[1], "", 1) < 0)
+			return;
+	}
+}
+
+static pa_stream *
+paopenmon(pa_context *c, const char *dev, uint32_t monidx, float *dst)
+{
+	static const pa_sample_spec ss = { PA_SAMPLE_FLOAT32, 25, 1 };
+	pa_buffer_attr attr = { (uint32_t)-1, (uint32_t)-1, (uint32_t)-1, (uint32_t)-1, sizeof(float) };
+	pa_stream_flags_t flags = PA_STREAM_PEAK_DETECT | PA_STREAM_ADJUST_LATENCY | PA_STREAM_DONT_INHIBIT_AUTO_SUSPEND;
+	pa_stream *s;
+
+	if (!(s = pa_stream_new(c, "distro-panel-peak", &ss, NULL)))
+		return NULL;
+	if (monidx != PA_INVALID_INDEX)
+		pa_stream_set_monitor_stream(s, monidx);
+	pa_stream_set_read_callback(s, pareadcb, dst);
+	if (pa_stream_connect_record(s, dev, &attr, flags) < 0) {
+		pa_stream_unref(s);
+		return NULL;
+	}
+	return s;
+}
+
+static void
+pasicb(pa_context *c, const pa_sink_input_info *info, int eol, void *ud)
+{
+	const char *oid;
+	int pwid, i;
+
+	(void)ud;
+	if (eol || !info || info->corked)
+		return;
+	oid = pa_proplist_gets(info->proplist, "object.id");
+	if (!oid || (pwid = atoi(oid)) <= 0)
+		return;
+	for (i = 0; i < npslots; i++)
+		if (pslots[i].paidx == info->index && pslots[i].st)
+			return;
+	for (i = 0; i < npslots; i++)
+		if (!pslots[i].st)
+			break;
+	if (i == npslots) {
+		if (npslots >= (int)(sizeof(pslots) / sizeof(pslots[0])))
+			return;
+		npslots++;
+	}
+	pslots[i].pwid = pwid;
+	pslots[i].paidx = info->index;
+	pslots[i].peak = 0;
+	pslots[i].st = paopenmon(c, NULL, info->index, &pslots[i].peak);
+}
+
+static void
+pasubcb(pa_context *c, pa_subscription_event_type_t t, uint32_t idx, void *ud)
+{
+	pa_subscription_event_type_t fac = t & PA_SUBSCRIPTION_EVENT_FACILITY_MASK;
+	pa_subscription_event_type_t op = t & PA_SUBSCRIPTION_EVENT_TYPE_MASK;
+	int i;
+
+	(void)ud;
+	if (fac != PA_SUBSCRIPTION_EVENT_SINK_INPUT)
+		return;
+	if (op == PA_SUBSCRIPTION_EVENT_NEW || op == PA_SUBSCRIPTION_EVENT_CHANGE) {
+		pa_operation *o = pa_context_get_sink_input_info(c, idx, pasicb, NULL);
+		if (o)
+			pa_operation_unref(o);
+	} else if (op == PA_SUBSCRIPTION_EVENT_REMOVE) {
+		for (i = 0; i < npslots; i++) {
+			if (pslots[i].paidx == idx) {
+				if (pslots[i].st) {
+					pa_stream_set_read_callback(pslots[i].st, NULL, NULL);
+					pa_stream_disconnect(pslots[i].st);
+					pa_stream_unref(pslots[i].st);
+				}
+				pthread_mutex_lock(&mlock);
+				pslots[i].peak = 0;
+				pslots[i].pwid = 0;
+				pslots[i].paidx = PA_INVALID_INDEX;
+				pslots[i].st = NULL;
+				pthread_mutex_unlock(&mlock);
+				break;
+			}
+		}
+	}
+}
+
+static void
+pastatecb(pa_context *c, void *ud)
+{
+	pa_operation *o;
+
+	(void)ud;
+	if (pa_context_get_state(c) != PA_CONTEXT_READY)
+		return;
+	if (!pasink)
+		pasink = paopenmon(c, "@DEFAULT_MONITOR@", PA_INVALID_INDEX, &sinkpeak);
+	if (!pasrc)
+		pasrc = paopenmon(c, "@DEFAULT_SOURCE@", PA_INVALID_INDEX, &srcpeak);
+	pa_context_set_subscribe_callback(c, pasubcb, NULL);
+	if ((o = pa_context_subscribe(c, PA_SUBSCRIPTION_MASK_SINK_INPUT, NULL, NULL)))
+		pa_operation_unref(o);
+	if ((o = pa_context_get_sink_input_info_list(c, pasicb, NULL)))
+		pa_operation_unref(o);
+}
+
+static void
+meterstart(void)
+{
+	pa_mainloop_api *api;
+
+	if (peakon)
+		return;
+	if (!(paml = pa_threaded_mainloop_new()))
+		return;
+	api = pa_threaded_mainloop_get_api(paml);
+	if (!(pactx = pa_context_new(api, "distro-panel"))) {
+		pa_threaded_mainloop_free(paml);
+		paml = NULL;
+		return;
+	}
+	pa_context_set_state_callback(pactx, pastatecb, NULL);
+	if (pa_context_connect(pactx, NULL, PA_CONTEXT_NOFAIL, NULL) < 0) {
+		pa_context_unref(pactx);
+		pa_threaded_mainloop_free(paml);
+		pactx = NULL;
+		paml = NULL;
+		return;
+	}
+	if (pa_threaded_mainloop_start(paml) < 0) {
+		pa_context_disconnect(pactx);
+		pa_context_unref(pactx);
+		pa_threaded_mainloop_free(paml);
+		pactx = NULL;
+		paml = NULL;
+		return;
+	}
+	peakon = 1;
+}
+
+static void
+meterstop(void)
+{
+	int i;
+
+	if (!peakon)
+		return;
+	peakon = 0;
+	pa_threaded_mainloop_lock(paml);
+	if (pasink) {
+		pa_stream_set_read_callback(pasink, NULL, NULL);
+		pa_stream_disconnect(pasink);
+		pa_stream_unref(pasink);
+		pasink = NULL;
+	}
+	if (pasrc) {
+		pa_stream_set_read_callback(pasrc, NULL, NULL);
+		pa_stream_disconnect(pasrc);
+		pa_stream_unref(pasrc);
+		pasrc = NULL;
+	}
+	for (i = 0; i < npslots; i++) {
+		if (pslots[i].st) {
+			pa_stream_set_read_callback(pslots[i].st, NULL, NULL);
+			pa_stream_disconnect(pslots[i].st);
+			pa_stream_unref(pslots[i].st);
+		}
+	}
+	npslots = 0;
+	if (pactx) {
+		pa_context_set_state_callback(pactx, NULL, NULL);
+		pa_context_set_subscribe_callback(pactx, NULL, NULL);
+		pa_context_disconnect(pactx);
+		pa_context_unref(pactx);
+		pactx = NULL;
+	}
+	pa_threaded_mainloop_unlock(paml);
+	pa_threaded_mainloop_stop(paml);
+	pa_threaded_mainloop_free(paml);
+	paml = NULL;
+	pthread_mutex_lock(&mlock);
+	sinkpeak = srcpeak = 0;
+	memset(pslots, 0, sizeof(pslots));
+	pthread_mutex_unlock(&mlock);
+	sink.peak = source.peak = 0;
+	for (i = 0; i < nstreams; i++)
+		streams[i].peak = 0;
+}
+
+static void
+meterapply(void)
+{
+	char c[32];
+	int i, j;
+
+	while (read(mfd[0], c, sizeof(c)) > 0)
+		;
+	pthread_mutex_lock(&mlock);
+	sink.peak = sinkpeak;
+	source.peak = srcpeak;
+	for (i = 0; i < nstreams; i++) {
+		streams[i].peak = 0;
+		for (j = 0; j < npslots; j++)
+			if (pslots[j].pwid == streams[i].id && pslots[j].st) {
+				streams[i].peak = pslots[j].peak;
+				break;
+			}
+	}
+	pthread_mutex_unlock(&mlock);
 }
 
 static void
@@ -577,6 +1038,8 @@ publish(void)
 		source.muted = ready.source.muted;
 		source.valid = ready.source.valid;
 		memcpy(gpuname, ready.gpuname, sizeof(gpuname));
+		memcpy(netname, ready.netname, sizeof(netname));
+		aurpkgs = ready.aurpkgs;
 		gpuutil = ready.gpuutil;
 		gpumemused = ready.gpumemused;
 		gpumemtotal = ready.gpumemtotal;
@@ -585,6 +1048,8 @@ publish(void)
 		gpuclockmax = ready.gpuclockmax;
 	}
 	pthread_mutex_unlock(&plock);
+	if (peakon)
+		meterapply();
 }
 
 static void
@@ -887,9 +1352,9 @@ drawcal(int *y)
 }
 
 static void
-volbar(int x, int y, int w, float vol, int muted)
+volbar(int x, int y, int w, float vol, float peak, int muted)
 {
-	int h = lh / 5 > 4 ? lh / 5 : 4, one = (int)(w / VOLMAX + 0.5);
+	int h = lh / 5 > 5 ? lh / 5 : 5, one = (int)(w / VOLMAX + 0.5);
 	float v = vol > VOLMAX ? VOLMAX : vol;
 
 	y += (lh - h) / 2;
@@ -899,6 +1364,18 @@ volbar(int x, int y, int w, float vol, int muted)
 		fill(x + one, y, (int)((v - 1) * one + 0.5), h, muted ? CDim : CWarn);
 	else
 		fill(x + one, y, 1, h, CDim);
+	if (!muted && peak > 0.0005f) {
+		float p = cbrtf(peak);
+		int pw;
+
+		if (p > VOLMAX)
+			p = VOLMAX;
+		pw = (int)(p * one + 0.5);
+		if (pw > 0)
+			fill(x, y, pw > one ? one : pw, h, COk);
+		if (pw > one)
+			fill(x + one, y, pw - one, h, CErr);
+	}
 }
 
 static void
@@ -915,7 +1392,7 @@ drawaudio(int *y, Audio *a, const char *label, int row)
 	if (a->valid) {
 		a->bar = (Rect){ bx, *y, bw, lh };
 		a->val = (Rect){ bx + bw, *y, W - (bx + bw), lh };
-		volbar(bx, *y, bw, a->vol, a->muted);
+		volbar(bx, *y, bw, a->vol, a->peak, a->muted);
 		snprintf(pct, sizeof(pct), "%d%%", (int)(a->vol * 100 + 0.5));
 		textr(W - pad, *y, hovered(a->val) ? CFgSel : a->muted ? CDim : CFg, a->muted ? "mute" : pct);
 	} else {
@@ -973,12 +1450,12 @@ static void
 drawstreams(int *y)
 {
 	char name[96], pct[16];
-	int i, nw = 32 * cw, bx = pad + 34 * cw, bw = W - pad - bx - textw("100%") - cw;
+	int i, nw = 33 * cw, bx = pad + 34 * cw, bw = W - pad - bx - textw("100%") - cw;
 
 	if (!nstreams)
 		return;
-	*y += lh / 2;
-	text(pad, *y, CDim, "applications");
+	separator(y);
+	text(pad, *y, CHead, "applications");
 	*y += lh;
 	for (i = 0; i < nstreams; i++) {
 		Stream *st = &streams[i];
@@ -989,8 +1466,8 @@ drawstreams(int *y)
 		st->bar = (Rect){ bx, *y, bw, lh };
 		st->val = (Rect){ bx + bw, *y, W - (bx + bw), lh };
 		mark(*y, RApp + i);
-		text(pad + cw, *y, RApp + i == sel || hovered(st->label) ? CFgSel : st->muted ? CDim : CFg, name);
-		volbar(bx, *y, bw, st->valid ? st->vol : 0, st->muted);
+		text(pad, *y, RApp + i == sel || hovered(st->label) ? CFgSel : st->muted ? CDim : CFg, name);
+		volbar(bx, *y, bw, st->valid ? st->vol : 0, st->peak, st->muted);
 		if (st->valid) {
 			snprintf(pct, sizeof(pct), "%d%%", (int)(st->vol * 100 + 0.5));
 			textr(W - pad, *y, hovered(st->val) ? CFgSel : st->muted ? CDim : CFg, st->muted ? "mute" : pct);
@@ -1161,6 +1638,7 @@ drawsystem(int *y)
 {
 	char v[128];
 	struct utsname u;
+	int total;
 
 	text(pad, *y, CHead, "system");
 	*y += lh;
@@ -1169,7 +1647,11 @@ drawsystem(int *y)
 	row(y, "kernel", u.release);
 	uptime(v, sizeof(v));
 	row(y, "uptime", v);
-	snprintf(v, sizeof(v), "%d (pacman)", packages());
+	total = packages();
+	if (aurpkgs > 0)
+		snprintf(v, sizeof(v), "%d (pacman) %d (aur)", total - aurpkgs, aurpkgs);
+	else
+		snprintf(v, sizeof(v), "%d (pacman)", total);
 	row(y, "packages", v);
 }
 
@@ -1271,6 +1753,11 @@ layoutsys(int y)
 	separator(&y);
 
 	text(pad, y, CHead, "net");
+	if (netname[0]) {
+		snprintf(v, sizeof(v), "%s", netname);
+		fit(v, W - 2 * pad - 5 * cw);
+		textr(W - pad, y, CDim, v);
+	}
 	y += lh;
 	if (getifaddrs(&ifs) == 0) {
 		for (k = 0, i = ifs; i; i = i->ifa_next) {
@@ -1344,7 +1831,7 @@ rowok(int r)
 		return r >= RCal && r <= RCaps;
 	if (page == PDevices)
 		return r >= RDev && r < RDev + ndevs;
-	return page == PSound && r >= ROut && r < RApp + nstreams;
+	return page == PSound && r >= RIn && r < RApp + nstreams;
 }
 
 static void
@@ -1376,10 +1863,12 @@ layout(void)
 	if (page == PDevices) {
 		drawdevices(&y);
 	} else if (page == PSound) {
-		drawpicker(&y, sinks, nsinks, "output", ROut, &psink);
-		drawaudio(&y, &sink, "volume", RVol);
+		text(pad, y, CHead, "audio");
+		y += lh;
 		drawpicker(&y, sources, nsources, "input", RIn, &psource);
 		drawaudio(&y, &source, "microphone", RMic);
+		drawpicker(&y, sinks, nsinks, "output", ROut, &psink);
+		drawaudio(&y, &sink, "volume", RVol);
 		drawstreams(&y);
 	} else {
 		drawheader(&y);
@@ -1409,6 +1898,8 @@ draw(void)
 	int w = pagecols[page] * cw + 2 * pad, h, ow = W;
 
 	W = w;
+	if (w != ow && hx >= 0)
+		hx += w - ow;
 	vcol = pad + (page == PVitals ? 10 : 14) * cw;
 	painting = 0;
 	h = layout();
@@ -1528,6 +2019,10 @@ setpage(int p)
 {
 	page = (p + PLast) % PLast;
 	sel = RTabs;
+	if (page == PSound)
+		meterstart();
+	else
+		meterstop();
 }
 
 static void
@@ -1659,10 +2154,10 @@ adjust(int delta)
 static void
 mute(void)
 {
-	if (page != PSound || sel < ROut)
+	if (page != PSound || sel < RIn)
 		return;
 	if (sel < RApp) {
-		togglemute(sel >= RIn ? &source : &sink);
+		togglemute(sel >= ROut ? &sink : &source);
 		return;
 	}
 	if (sel < RApp + nstreams)
@@ -2120,6 +2615,8 @@ main(void)
 	depth = DefaultDepth(dpy, screen);
 	if (!(font = XftFontOpenName(dpy, screen, fontname)))
 		die("cannot load font");
+	fpat = FcNameParse((const FcChar8 *)fontname);
+	fonts[nfonts++] = font;
 	for (i = 0; i < CLast; i++)
 		if (!XftColorAllocName(dpy, vis, cmap, colors[i], &col[i]))
 			die("cannot allocate color");
@@ -2149,16 +2646,16 @@ main(void)
 	today();
 	seed();
 	refresh();
-	if (pipe(pfd) < 0)
+	if (pipe(pfd) < 0 || pipe(mfd) < 0)
 		die("cannot create pipe");
 	fcntl(pfd[0], F_SETFL, O_NONBLOCK);
 	fcntl(pfd[1], F_SETFL, O_NONBLOCK);
+	fcntl(mfd[0], F_SETFL, O_NONBLOCK);
+	fcntl(mfd[1], F_SETFL, O_NONBLOCK);
 	ready.sink.node = SINK;
 	ready.source.node = SOURCE;
 	ready.gpuutil = -1;
-	pollonce(&ready, 0);
-	fresh = 1;
-	publish();
+	ready.aurpkgs = -1;
 
 	painting = 0;
 	H = layout();
@@ -2268,12 +2765,30 @@ main(void)
 		FD_ZERO(&fds);
 		FD_SET(fd, &fds);
 		FD_SET(pfd[0], &fds);
-		if (select((fd > pfd[0] ? fd : pfd[0]) + 1, &fds, NULL, NULL, &tv) > 0 && FD_ISSET(pfd[0], &fds)) {
-			publish();
-			draw();
+		FD_SET(mfd[0], &fds);
+		{
+			int maxfd = fd > pfd[0] ? fd : pfd[0];
+
+			if (mfd[0] > maxfd)
+				maxfd = mfd[0];
+			if (select(maxfd + 1, &fds, NULL, NULL, &tv) > 0) {
+				int redraw = 0;
+
+				if (FD_ISSET(pfd[0], &fds)) {
+					publish();
+					redraw = 1;
+				}
+				if (FD_ISSET(mfd[0], &fds)) {
+					meterapply();
+					redraw = 1;
+				}
+				if (redraw)
+					draw();
+			}
 		}
 	}
 
+	meterstop();
 	XUngrabPointer(dpy, CurrentTime);
 	XUngrabKeyboard(dpy, CurrentTime);
 	XftDrawDestroy(xd);

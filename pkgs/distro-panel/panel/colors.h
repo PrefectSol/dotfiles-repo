@@ -5,7 +5,7 @@ static const char *colors[] = {
 	"#ffffff",
 	"#8a8f9e",
 	"#7aa2f7",
-	"#ffffff",
+	"#9ab8ff",
 	"#9ece6a",
 	"#f7768e",
 	"#e0af68",
