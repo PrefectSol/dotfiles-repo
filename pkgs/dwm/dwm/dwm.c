@@ -1196,19 +1196,76 @@ clientpid(Window w)
 	return pid;
 }
 
+static int
+procname(pid_t pid, char *buf, size_t sz)
+{
+	char path[64];
+	FILE *fp;
+	size_t n;
+
+	snprintf(path, sizeof path, "/proc/%d/comm", (int)pid);
+	if (!(fp = fopen(path, "r")))
+		return 0;
+	n = fgets(buf, sz, fp) ? strlen(buf) : 0;
+	fclose(fp);
+	while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r'))
+		buf[--n] = '\0';
+	return n > 0;
+}
+
+static pid_t
+parentpid(pid_t pid)
+{
+	char path[64], line[128];
+	FILE *fp;
+	pid_t ppid = 0;
+
+	snprintf(path, sizeof path, "/proc/%d/status", (int)pid);
+	if (!(fp = fopen(path, "r")))
+		return 0;
+	while (fgets(line, sizeof line, fp))
+		if (sscanf(line, "PPid: %d", &ppid) == 1)
+			break;
+	fclose(fp);
+	return ppid;
+}
+
+static pid_t
+killpid(pid_t pid)
+{
+	char name[64];
+	pid_t cur = pid, pp;
+	int i;
+
+	if (pid <= 0 || !procname(pid, name, sizeof name) || strcmp(name, "steamwebhelper"))
+		return pid;
+	for (i = 0; i < 8; i++) {
+		pp = parentpid(cur);
+		if (pp <= 1)
+			break;
+		cur = pp;
+		if (procname(cur, name, sizeof name) && !strcmp(name, "steam"))
+			return cur;
+	}
+	return pid;
+}
+
 void
 killclient(const Arg *arg)
 {
 	Monitor *m;
 	Client *c;
-	pid_t pid;
+	pid_t pid, target;
 	int shared = 0;
 
 	if (!selmon->sel)
 		return;
 	pid = clientpid(selmon->sel->win);
+	target = killpid(pid);
 	if (arg && arg->i) {
-		if (pid > 0)
+		if (target > 0)
+			kill(target, SIGKILL);
+		if (pid > 0 && pid != target)
 			kill(pid, SIGKILL);
 		XGrabServer(dpy);
 		XSetErrorHandler(xerrordummy);
@@ -1226,7 +1283,7 @@ killclient(const Arg *arg)
 					shared = 1;
 					break;
 				}
-		if (!shared && kill(pid, SIGTERM) == 0)
+		if (!shared && kill(target, SIGTERM) == 0)
 			return;
 	}
 	if (!sendevent(selmon->sel, wmatom[WMDelete])) {
@@ -1308,8 +1365,19 @@ manage(Window w, XWindowAttributes *wa)
 	updatewmhints(c);
 	XSelectInput(dpy, w, EnterWindowMask|FocusChangeMask|PropertyChangeMask|StructureNotifyMask);
 	grabbuttons(c, 0);
-	if (!c->isfloating)
-		c->isfloating = c->oldstate = trans != None || c->isfixed || (saved && st[0] & 1);
+	if (!c->isfloating) {
+		XClassHint ch = { NULL, NULL };
+		int steamdlg = 0;
+
+		if (XGetClassHint(dpy, w, &ch)) {
+			steamdlg = ch.res_class && !strcmp(ch.res_class, "steam") && strcmp(c->name, "Steam") != 0;
+			if (ch.res_name)
+				XFree(ch.res_name);
+			if (ch.res_class)
+				XFree(ch.res_class);
+		}
+		c->isfloating = c->oldstate = trans != None || c->isfixed || steamdlg || (saved && st[0] & 1);
+	}
 	if (saved) {
 		c->spos = st[5];
 		if (!c->isfullscreen && !(st[0] & 2)) {
@@ -1381,6 +1449,27 @@ popupgone(Window w)
 	drawbars();
 }
 
+static int
+iswinetray(Window w)
+{
+	XClassHint ch = { NULL, NULL };
+	char name[64] = "";
+	int tray = 0;
+
+	if (!XGetClassHint(dpy, w, &ch))
+		return 0;
+	if (ch.res_class && !strcmp(ch.res_class, "explorer.exe")) {
+		if (!gettextprop(w, netatom[NetWMName], name, sizeof name))
+			gettextprop(w, XA_WM_NAME, name, sizeof name);
+		tray = name[0] == '\0';
+	}
+	if (ch.res_name)
+		XFree(ch.res_name);
+	if (ch.res_class)
+		XFree(ch.res_class);
+	return tray;
+}
+
 void
 maprequest(XEvent *e)
 {
@@ -1388,6 +1477,8 @@ maprequest(XEvent *e)
 	XMapRequestEvent *ev = &e->xmaprequest;
 
 	if (!XGetWindowAttributes(dpy, ev->window, &wa) || wa.override_redirect)
+		return;
+	if (iswinetray(ev->window))
 		return;
 	if (!wintoclient(ev->window))
 		manage(ev->window, &wa);
@@ -1958,8 +2049,13 @@ scan(void)
 			if (!XGetWindowAttributes(dpy, wins[i], &wa)
 			|| wa.override_redirect || XGetTransientForHint(dpy, wins[i], &d1))
 				continue;
-			if (wa.map_state == IsViewable || getstate(wins[i]) == IconicState)
+			if (wa.map_state == IsViewable || getstate(wins[i]) == IconicState) {
+				if (iswinetray(wins[i])) {
+					XUnmapWindow(dpy, wins[i]);
+					continue;
+				}
 				manage(wins[i], &wa);
+			}
 		}
 		for (i = 0; i < num; i++) { /* now the transients */
 			if (!XGetWindowAttributes(dpy, wins[i], &wa))

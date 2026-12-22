@@ -241,6 +241,7 @@ static STREscape strescseq;
 static int iofd = 1;
 static int cmdfd;
 static pid_t pid;
+static int savedoff = -1;
 
 static const uchar utfbyte[UTF_SIZ + 1] = {0x80,    0, 0xC0, 0xE0, 0xF0};
 static const uchar utfmask[UTF_SIZ + 1] = {0xC0, 0x80, 0xE0, 0xF0, 0xF8};
@@ -946,6 +947,11 @@ ttywrite(const char *s, size_t n, int may_echo)
 {
 	const char *next;
 
+	if (may_echo && !IS_SET(MODE_ALTSCREEN) && term.screen[0].off) {
+		term.screen[0].off = 0;
+		tfulldirt();
+	}
+
 	if (may_echo && IS_SET(MODE_ECHO))
 		twrite(s, n, 1);
 
@@ -1133,6 +1139,9 @@ treset(void)
 		}};
 		term.screen[i].cur = 0;
 		term.screen[i].off = 0;
+	}
+	savedoff = -1;
+	for (i = 0; i < 2; i++) {
 		for (j = 0; j < term.row; ++j) {
 			if (term.col != term.linelen)
 				term.screen[i].buffer[j] = xrealloc(term.screen[i].buffer[j], term.col * sizeof(Glyph));
@@ -1238,7 +1247,13 @@ tscrolldown(int orig, int n)
 	tclearregion(0, orig, term.linelen-1, orig+n-1);
 	/* Redraw portion of the screen that has scrolled */
 	tsetdirt(orig+n-1, term.bot);
-	selscroll(orig, n);
+	if (!IS_SET(MODE_ALTSCREEN) && savedoff > 0) {
+		savedoff -= n;
+		if (savedoff < 0)
+			savedoff = 0;
+	} else {
+		selscroll(orig, n);
+	}
 }
 
 void
@@ -1272,7 +1287,17 @@ tscrollup(int orig, int n)
 	tclearregion(0, term.bot-n+1, term.linelen-1, term.bot);
 	/* Redraw portion of the screen that has scrolled */
 	tsetdirt(orig, term.bot-n+1);
-	selscroll(orig, -n);
+	if (!IS_SET(MODE_ALTSCREEN) && savedoff > 0) {
+		int maxoff = TSCREEN.size - term.row;
+
+		savedoff += n;
+		if (savedoff > maxoff) {
+			selscroll(0, -(savedoff - maxoff));
+			savedoff = maxoff;
+		}
+	} else {
+		selscroll(orig, -n);
+	}
 }
 
 void
@@ -2724,9 +2749,9 @@ twrite(const char *buf, int buflen, int show_ctrl)
 	Rune u;
 	int n;
 
-	if (TSCREEN.off) {
-		TSCREEN.off = 0;
-		tfulldirt();
+	if (term.screen[0].off) {
+		savedoff = term.screen[0].off;
+		term.screen[0].off = 0;
 	}
 
 	for (n = 0; n < buflen; n += charsize) {
@@ -2750,6 +2775,14 @@ twrite(const char *buf, int buflen, int show_ctrl)
 			}
 		}
 		tputc(u);
+	}
+	if (savedoff > 0) {
+		term.screen[0].off = savedoff;
+		savedoff = -1;
+		if (!IS_SET(MODE_ALTSCREEN))
+			tfulldirt();
+	} else {
+		savedoff = -1;
 	}
 	return n;
 }
@@ -2848,6 +2881,8 @@ tresize(int col, int row)
 	term.col = col;
 	term.row = row;
 	term.linelen = linelen;
+	if (term.screen[0].off > term.screen[0].size - row)
+		term.screen[0].off = term.screen[0].size - row;
 	/* reset scrolling region */
 	tsetscroll(0, row-1);
 	/* make use of the LIMIT in tmoveto */

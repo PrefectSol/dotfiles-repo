@@ -1728,8 +1728,45 @@ layoutsys(int y)
 	text(pad, y, CHead, "disk");
 	y += lh;
 	diskrow(&y, "/", "/");
-	if (!statvfs("/", &r) && !statvfs("/home", &h) && r.f_fsid != h.f_fsid)
-		diskrow(&y, "/home", "/home");
+	{
+		unsigned long seen[20];
+		int nseen = 0;
+
+		if (!statvfs("/", &r))
+			seen[nseen++] = r.f_fsid;
+		if (!statvfs("/home", &h)) {
+			int dup = 0;
+
+			for (k = 0; k < nseen; k++)
+				if (seen[k] == h.f_fsid)
+					dup = 1;
+			if (!dup) {
+				seen[nseen++] = h.f_fsid;
+				diskrow(&y, "/home", "/home");
+			}
+		}
+		for (k = 0; k < ndevs; k++) {
+			struct statvfs d;
+			const char *base;
+			char lbl[64];
+			int dup = 0, j;
+
+			if (!devs[k].mounted || !devs[k].mnt[0] || statvfs(devs[k].mnt, &d) || !d.f_blocks)
+				continue;
+			for (j = 0; j < nseen; j++)
+				if (seen[j] == d.f_fsid)
+					dup = 1;
+			if (dup)
+				continue;
+			if (nseen < (int)(sizeof(seen) / sizeof(seen[0])))
+				seen[nseen++] = d.f_fsid;
+			base = strrchr(devs[k].mnt, '/');
+			base = (base && base[1]) ? base + 1 : devs[k].name;
+			snprintf(lbl, sizeof(lbl) - 4, "%s", base);
+			fit(lbl, vcol - pad - cw);
+			diskrow(&y, devs[k].mnt, lbl);
+		}
+	}
 	separator(&y);
 
 	text(pad, y, CHead, "gpu");
