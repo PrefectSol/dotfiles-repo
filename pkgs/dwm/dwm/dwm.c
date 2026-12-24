@@ -56,6 +56,7 @@
 #define TAGMASK                 ((1 << LENGTH(tags)) - 1)
 #define TEXTW(X)                (drw_fontset_getwidth(drw, (X)) + lrpad)
 #define LT(M)                   ((M)->lt[viewidx(M)])
+#define SHOWBAR(M)              ((M)->showbar[viewidx(M)])
 
 /* enums */
 enum { CurNormal, CurMove, CurN, CurS, CurW, CurE, CurNW, CurNE, CurSW, CurSE, CurLast }; /* cursor */
@@ -129,7 +130,7 @@ struct Monitor {
 	int wx, wy, ww, wh;   /* window area  */
 	unsigned int seltags;
 	unsigned int tagset[2];
-	int showbar;
+	int *showbar;
 	Client *clients;
 	Client *sel;
 	Client *stack;
@@ -374,6 +375,14 @@ arrange(Monitor *m)
 void
 arrangemon(Monitor *m)
 {
+	int oldby = m->by;
+
+	updatebarpos(m);
+	if (m->by != oldby && m->barwin) {
+		XMoveResizeWindow(dpy, m->barwin, m->barx, m->by, m->barw, bh);
+		if (SHOWBAR(m))
+			drawbar(m);
+	}
 	strncpy(m->ltsymbol, LT(m)->symbol, sizeof m->ltsymbol - 1);
 	if (LT(m)->arrange)
 		LT(m)->arrange(m);
@@ -520,6 +529,7 @@ cleanupmon(Monitor *mon)
 	XDestroyWindow(dpy, mon->barwin);
 	free(mon->tree);
 	free(mon->lt);
+	free(mon->showbar);
 	free(mon);
 }
 
@@ -686,11 +696,13 @@ createmon(void)
 
 	m = ecalloc(1, sizeof(Monitor));
 	m->tagset[0] = m->tagset[1] = 1;
-	m->showbar = showbar;
+	m->showbar = ecalloc(LENGTH(tags) + 1, sizeof(int));
 	m->lt = ecalloc(LENGTH(tags) + 1, sizeof(Layout *));
 	m->tree = ecalloc(LENGTH(tags) + 1, sizeof(Node *));
-	for (i = 0; i <= LENGTH(tags); i++)
+	for (i = 0; i <= LENGTH(tags); i++) {
 		m->lt[i] = &layouts[0];
+		m->showbar[i] = showbar;
+	}
 	strncpy(m->ltsymbol, layouts[0].symbol, sizeof m->ltsymbol - 1);
 	return m;
 }
@@ -853,7 +865,7 @@ drawbar(Monitor *m)
 	const char *t;
 	Client *c;
 
-	if (!m->showbar)
+	if (!SHOWBAR(m))
 		return;
 	drw_setscheme(drw, scheme[SchemeNorm]);
 	drw_rect(drw, 0, 0, m->barw, bh, 1, 1);
@@ -2415,7 +2427,7 @@ tile(Monitor *m)
 void
 togglebar(const Arg *arg)
 {
-	selmon->showbar = !selmon->showbar;
+	SHOWBAR(selmon) = !SHOWBAR(selmon);
 	updatebarpos(selmon);
 	XMoveResizeWindow(dpy, selmon->barwin, selmon->barx, selmon->by, selmon->barw, bh);
 	arrange(selmon);
@@ -2561,7 +2573,7 @@ updatebarpos(Monitor *m)
 	m->wh = m->mh;
 	m->barx = m->mx + gappx;
 	m->barw = m->mw - 2 * gappx;
-	if (m->showbar) {
+	if (SHOWBAR(m)) {
 		m->by = m->my + gappx;
 		m->wy += gappx + bh;
 		m->wh -= gappx + bh;

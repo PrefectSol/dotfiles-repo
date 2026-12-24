@@ -370,22 +370,88 @@ volread(const char *node, float *vol, int *muted)
 	return ok;
 }
 
+static int
+inspectval(const char *line, const char *key, char *dst, size_t n)
+{
+	char pat[48];
+	const char *p, *q;
+	size_t len;
+
+	snprintf(pat, sizeof(pat), "%s = \"", key);
+	if (!(p = strstr(line, pat)))
+		return 0;
+	p += strlen(pat);
+	if (!(q = strrchr(p, '"')) || q < p)
+		return 0;
+	len = (size_t)(q - p);
+	if (len >= n)
+		len = n - 1;
+	memcpy(dst, p, len);
+	dst[len] = '\0';
+	while (len > 0 && (dst[len - 1] == ' ' || dst[len - 1] == '\t'))
+		dst[--len] = '\0';
+	return len > 0;
+}
+
+static int
+genericname(const char *s)
+{
+	static const char *const exact[] = {
+		"audio", "stream", "input", "output", "sdl application",
+		"wine", "wine-preloader", "wine64-preloader", "unknown",
+	};
+	static const char *const prefix[] = {
+		"audiostream", "audio stream", "playback", "record",
+		"playstream", "recstream", "capture", "alsa ",
+	};
+	size_t i;
+
+	if (!s[0])
+		return 1;
+	for (i = 0; i < sizeof(exact) / sizeof(exact[0]); i++)
+		if (!strcasecmp(s, exact[i]))
+			return 1;
+	for (i = 0; i < sizeof(prefix) / sizeof(prefix[0]); i++)
+		if (!strncasecmp(s, prefix[i], strlen(prefix[i])))
+			return 1;
+	return 0;
+}
+
 static void
 medianame(Stream *st)
 {
-	char cmd[64], line[512], *p, *q;
+	char cmd[64], line[512], media[96] = "", app[96] = "", bin[96] = "", desc[96] = "";
+	const char *pick = NULL, *slash;
+	size_t len;
 	FILE *fp;
 
 	snprintf(cmd, sizeof(cmd), "wpctl inspect %d 2>/dev/null", st->id);
 	if (!(fp = popen(cmd, "r")))
 		return;
-	while (fgets(line, sizeof(line), fp))
-		if ((p = strstr(line, "media.name = \"")) && (q = strrchr(p, '"')) > p + 14) {
-			*q = '\0';
-			if (strcmp(p + 14, "AudioStream"))
-				snprintf(st->name, sizeof(st->name), "%s", p + 14);
-		}
+	while (fgets(line, sizeof(line), fp)) {
+		inspectval(line, "media.name", media, sizeof(media));
+		inspectval(line, "application.name", app, sizeof(app));
+		inspectval(line, "application.process.binary", bin, sizeof(bin));
+		inspectval(line, "node.description", desc, sizeof(desc));
+	}
 	pclose(fp);
+	if (bin[0]) {
+		if ((slash = strrchr(bin, '/')))
+			memmove(bin, slash + 1, strlen(slash + 1) + 1);
+		len = strlen(bin);
+		if (len > 4 && !strcasecmp(bin + len - 4, ".exe"))
+			bin[len - 4] = '\0';
+	}
+	if (!genericname(media))
+		pick = media;
+	else if (!genericname(app))
+		pick = app;
+	else if (!genericname(bin))
+		pick = bin;
+	else if (!genericname(desc))
+		pick = desc;
+	if (pick)
+		snprintf(st->name, sizeof(st->name), "%s", pick);
 }
 
 static void
@@ -1382,7 +1448,7 @@ static void
 drawaudio(int *y, Audio *a, const char *label, int row)
 {
 	char pct[16];
-	int bx = vcol, bw = W - pad - bx - textw("100%") - cw;
+	int bx = vcol, bw = W - pad - bx - textw("muted") - cw;
 
 	mark(*y, row);
 	a->label = (Rect){ 0, *y, bx, lh };
@@ -1394,7 +1460,7 @@ drawaudio(int *y, Audio *a, const char *label, int row)
 		a->val = (Rect){ bx + bw, *y, W - (bx + bw), lh };
 		volbar(bx, *y, bw, a->vol, a->peak, a->muted);
 		snprintf(pct, sizeof(pct), "%d%%", (int)(a->vol * 100 + 0.5));
-		textr(W - pad, *y, hovered(a->val) ? CFgSel : a->muted ? CDim : CFg, a->muted ? "mute" : pct);
+		textr(W - pad, *y, hovered(a->val) ? CFgSel : a->muted ? CDim : CFg, a->muted ? "muted" : pct);
 	} else {
 		text(bx, *y, CDim, "unavailable");
 	}
@@ -1450,7 +1516,7 @@ static void
 drawstreams(int *y)
 {
 	char name[96], pct[16];
-	int i, nw = 33 * cw, bx = pad + 34 * cw, bw = W - pad - bx - textw("100%") - cw;
+	int i, nw = 33 * cw, bx = pad + 34 * cw, bw = W - pad - bx - textw("muted") - cw;
 
 	if (!nstreams)
 		return;
@@ -1470,7 +1536,7 @@ drawstreams(int *y)
 		volbar(bx, *y, bw, st->valid ? st->vol : 0, st->peak, st->muted);
 		if (st->valid) {
 			snprintf(pct, sizeof(pct), "%d%%", (int)(st->vol * 100 + 0.5));
-			textr(W - pad, *y, hovered(st->val) ? CFgSel : st->muted ? CDim : CFg, st->muted ? "mute" : pct);
+			textr(W - pad, *y, hovered(st->val) ? CFgSel : st->muted ? CDim : CFg, st->muted ? "muted" : pct);
 		}
 		*y += lh;
 	}
