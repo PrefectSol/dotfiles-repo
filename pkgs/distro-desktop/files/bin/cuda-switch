@@ -1,19 +1,23 @@
 #!/bin/bash
 set -euo pipefail
+shopt -s nullglob
 link=${XDG_DATA_HOME:-$HOME/.local/share}/distro/cuda
 
 version() {
 	local d=$1
 	if [[ -f $d/version.json ]]; then
-		grep -m1 -A2 '"cuda"' "$d/version.json" | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1
+		awk '/"cuda"/ { f = 1 } f && !v && match($0, /[0-9]+\.[0-9]+(\.[0-9]+)?/) { v = substr($0, RSTART, RLENGTH) } END { if (v) print v }' "$d/version.json"
 	elif [[ -x $d/bin/nvcc ]]; then
-		"$d/bin/nvcc" --version | grep -oE 'release [0-9.]+' | cut -d' ' -f2
+		"$d/bin/nvcc" --version | awk '!v && match($0, /release [0-9.]+/) { v = substr($0, RSTART + 8, RLENGTH - 8) } END { if (v) print v }'
 	fi
 }
 
 dirs() {
+	local d
 	for d in /opt/cuda /opt/cuda-* /usr/local/cuda-*; do
-		[[ -d $d && ! -L $d && -n $(version "$d") ]] && echo "$d"
+		if [[ -d $d && ! -L $d && -n $(version "$d") ]]; then
+			echo "$d"
+		fi
 	done
 }
 
@@ -28,18 +32,23 @@ current() {
 case ${1:-list} in
 list)
 	cur=$(current)
-	found=
-	for d in $(dirs); do
-		found=1
+	mapfile -t list < <(dirs)
+	for d in "${list[@]}"; do
 		printf ' %s %s (%s)\n' "$([[ $d == "$cur" ]] && echo '*' || echo ' ')" "$(version "$d")" "$d"
 	done
-	[[ -n $found ]] || echo "no cuda installed (/opt/cuda, /opt/cuda-*, /usr/local/cuda-*)"
+	((${#list[@]})) || echo "no cuda installed (/opt/cuda, /opt/cuda-*, /usr/local/cuda-*)"
 	;;
 set)
 	v=${2:-}
+	[[ -n $v ]] || { echo "usage: cuda-switch [list | set VERSION]" >&2; exit 1; }
 	target=
-	for d in $(dirs); do
-		[[ $(version "$d") == "$v" || $(version "$d") == "$v".* ]] && { target=$d; break; }
+	mapfile -t list < <(dirs)
+	for d in "${list[@]}"; do
+		ver=$(version "$d")
+		if [[ $ver == "$v" || $ver == "$v".* ]]; then
+			target=$d
+			break
+		fi
 	done
 	[[ -n $target ]] || { echo "cuda $v is not installed, see: cuda-switch list" >&2; exit 1; }
 	mkdir -p "${link%/*}"

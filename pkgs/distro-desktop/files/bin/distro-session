@@ -10,7 +10,16 @@ share=/usr/share/distro
 xrdb -merge "$share/Xresources"
 [[ -f $HOME/.Xresources ]] && xrdb -merge "$HOME/.Xresources"
 xset s off -dpms
-setxkbmap $(setxkbmap -query | awk '$1 == "layout:" { print "-layout", $2 } $1 == "options:" { print "-option", $2 }')
+xkb_args=()
+while read -r key val; do
+	case $key in
+	model:) [[ -n $val ]] && xkb_args+=(-model "$val") ;;
+	layout:) [[ -n $val ]] && xkb_args+=(-layout "$val") ;;
+	variant:) [[ -n $val ]] && xkb_args+=(-variant "$val") ;;
+	options:) [[ -n $val ]] && xkb_args+=(-option "" -option "$val") ;;
+	esac
+done < <(setxkbmap -query)
+((${#xkb_args[@]})) && setxkbmap "${xkb_args[@]}"
 xsetroot -cursor_name left_ptr
 [[ -x $HOME/.config/distro/monitors ]] && "$HOME/.config/distro/monitors"
 distro-wallpaper
@@ -29,10 +38,21 @@ distro-clipd &
 /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 &
 dwmblocks &
 distro-lang -w 3 &
-trap 'kill $(jobs -p) 2>/dev/null' EXIT
 
-marker=$XDG_RUNTIME_DIR/distro-logout
+runtime=${XDG_RUNTIME_DIR:-/tmp/distro-$UID}
+mkdir -p -m 700 "$runtime"
+marker=$runtime/distro-logout
 rm -f "$marker"
+
+cleanup() {
+	local pids
+	mapfile -t pids < <(jobs -p)
+	((${#pids[@]})) && kill "${pids[@]}" 2>/dev/null
+	rm -f "$marker"
+}
+trap cleanup EXIT
+trap 'exit 0' INT TERM HUP
+
 fails=0
 while :; do
 	start=$SECONDS
@@ -44,4 +64,3 @@ while :; do
 		fails=0
 	fi
 done
-rm -f "$marker"

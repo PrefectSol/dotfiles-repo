@@ -41,7 +41,7 @@
     },
     "FirefoxHome": {
       "Search": false,
-      "TopSites": true,
+      "TopSites": false,
       "SponsoredTopSites": false,
       "Highlights": false,
       "Pocket": false,

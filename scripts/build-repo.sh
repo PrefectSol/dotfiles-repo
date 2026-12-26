@@ -8,6 +8,10 @@ build=$(mktemp -d)
 trap 'rm -rf "$build"' EXIT
 mkdir -p "$out"
 
+for arg in "$@"; do
+	[[ -f $repo/pkgs/$arg/PKGBUILD ]] || die "unknown package: $arg"
+done
+
 pkgs=()
 for d in "$repo"/pkgs/*/; do
 	p=$(basename "$d")
@@ -18,11 +22,20 @@ for d in "$repo"/pkgs/*/; do
 	[[ $p == distro-desktop ]] && k=2
 	pkgs+=("$k $p")
 done
+((${#pkgs[@]})) || die "no packages found"
 
-for p in $(printf '%s\n' "${pkgs[@]}" | sort | cut -d' ' -f2); do
+pconf=$build/pacman.conf
+printf '[options]\nArchitecture = auto\n[%s]\nSigLevel = Optional TrustAll\nServer = file://%s\n' "$REPO_NAME" "$out" >"$pconf"
+sync_local=0
+grep -qxF "Server = file://$out" /etc/pacman.conf 2>/dev/null && sync_local=1
+
+mapfile -t ordered < <(printf '%s\n' "${pkgs[@]}" | sort | cut -d' ' -f2)
+for p in "${ordered[@]}"; do
 	echo "==> $p"
 	(cd "$repo/pkgs/$p" && BUILDDIR=$build PKGDEST=$out SRCDEST=$build makepkg -fcs --noconfirm --needed)
 	mapfile -t files < <(cd "$repo/pkgs/$p" && PKGDEST=$out makepkg --packagelist)
 	repo-add -q -n -R "$db" "${files[@]}"
-	sudo pacman -Sy >/dev/null
+	if ((sync_local)); then
+		sudo pacman --config "$pconf" -Sy >/dev/null
+	fi
 done

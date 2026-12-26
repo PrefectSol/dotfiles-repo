@@ -12,13 +12,13 @@ all: dmenu stest
 	$(CC) -c $(CFLAGS) $<
 
 
-$(OBJ): arg.h config.h colors.h config.mk drw.h
+$(OBJ): arg.h config.h colors.h config.mk drw.h util.h
 
 dmenu: dmenu.o drw.o util.o
 	$(CC) -o $@ dmenu.o drw.o util.o $(LDFLAGS)
 
 stest: stest.o
-	$(CC) -o $@ stest.o $(LDFLAGS)
+	$(CC) -o $@ stest.o
 
 clean:
 	rm -f dmenu stest $(OBJ) dmenu-$(VERSION).tar.gz

@@ -1,3 +1,34 @@
+local patterns = {
+	"^text/",
+	"^video/",
+	"^audio/",
+	"^image/",
+	"^inode/.*empty$",
+	"^application/pdf$",
+	"^application/json",
+	"^application/ndjson",
+	"^application/xml",
+	"^application/xhtml%+xml",
+	"^application/javascript",
+	"^application/typescript",
+	"^application/sql",
+	"^application/toml",
+	"^application/yaml",
+	"^application/x%-",
+}
+
+local function matches(m)
+	if m:find("^application/x%-executable") or m:find("^application/x%-pie%-executable") or m:find("^application/x%-sharedlib") then
+		return false
+	end
+	for _, p in ipairs(patterns) do
+		if m:find(p) then
+			return true
+		end
+	end
+	return false
+end
+
 local act = ya.sync(function()
 	local h = cx.active.current.hovered
 	if not h then
@@ -8,7 +39,7 @@ local act = ya.sync(function()
 		return
 	end
 	local m = h:mime()
-	if m and (m:find("^text/") or m:find("^inode/.*empty") or m:find("^application/json") or m:find("^application/ndjson") or m:find("^application/x%-ndjson") or m:find("^application/javascript") or m:find("^application/xml") or m:find("^application/x%-shellscript") or m:find("^application/toml") or m:find("^application/yaml") or m:find("^application/x%-yaml")) then
+	if not m or matches(m) then
 		ya.emit("open", { hovered = true })
 	end
 end)

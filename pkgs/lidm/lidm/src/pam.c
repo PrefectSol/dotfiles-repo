@@ -64,7 +64,7 @@ char** NULLABLE merge_envlist(char** NNULLABLE envlist, struct envpair extra[],
 
 free_new_envlist_extra:
   for (size_t j = 0; j < envlist_len + k; j++) {
-    free(new_envlist[envlist_len + j]);
+    free(new_envlist[j]);
   }
   free((void*)new_envlist);
   return NULL;
@@ -104,7 +104,9 @@ struct pamh_getenv_status pamh_get_complete_env(pam_handle_t* handle,
       {"USER", pw->pw_name},
       {"SHELL", pw->pw_shell},
       {"LOGNAME", pw->pw_name},
-      {"XDG_SESSION_TYPE", xdg_ssession_type_str(session_typ)}};
+      {"XDG_SESSION_TYPE", pam_getenv(handle, "XDG_SESSION_TYPE")
+                               ? NULL
+                               : xdg_ssession_type_str(session_typ)}};
 
   char** envlist = merge_envlist(raw_envlist, extra_env, LEN(extra_env));
   if (!envlist) FAIL_ALLOC();
@@ -169,15 +171,16 @@ int pam_conversation(int num_msg, const struct pam_message** msg,
 #endif
 
 #define CHECK_PAM_RET(call) \
-  ret = (call);             \
-  if (ret != PAM_SUCCESS) { \
-    pam_end(pamh, ret);     \
-    return NULL;            \
-  }
+  do {                      \
+    ret = (call);           \
+    if (ret != PAM_SUCCESS) \
+      goto fail;            \
+  } while (0)
 extern int vt;
 
 static int pam_putenv_kv(pam_handle_t* pamh, const char* key,
                          const char* value) {
+  if (!value) return PAM_SUCCESS;
   char* kv = NULL;
   if (asprintf(&kv, "%s=%s", key, value) == -1) return PAM_BUF_ERR;
   int ret = pam_putenv(pamh, kv);
@@ -190,28 +193,40 @@ pam_handle_t* get_pamh(char* user, char* passwd, enum SessionType session_typ) {
   struct pam_conv_data conv_data = {.password = passwd,
                                     .display_pam_msg = print_pam_msg};
   struct pam_conv pamc = {pam_conversation, (void*)&conv_data};
-  int ret;
+  int ret = PAM_SUCCESS;
+  bool cred_established = false;
+  bool session_opened = false;
 
   char* pam_service_override = getenv("LIDM_PAM_SERVICE");
   char* pam_service_name =
       pam_service_override ? pam_service_override : PAM_SERVICE_FALLBACK;
 
-  CHECK_PAM_RET(pam_start(pam_service_name, user, &pamc, &pamh))
-  CHECK_PAM_RET(pam_authenticate(pamh, 0))
-  CHECK_PAM_RET(pam_acct_mgmt(pamh, 0))
-  CHECK_PAM_RET(pam_setcred(pamh, PAM_ESTABLISH_CRED))
+  CHECK_PAM_RET(pam_start(pam_service_name, user, &pamc, &pamh));
+  CHECK_PAM_RET(pam_authenticate(pamh, 0));
+  CHECK_PAM_RET(pam_acct_mgmt(pamh, 0));
+  CHECK_PAM_RET(pam_setcred(pamh, PAM_ESTABLISH_CRED));
+  cred_established = true;
   CHECK_PAM_RET(pam_putenv_kv(pamh, "XDG_SESSION_TYPE",
-                              xdg_ssession_type_str(session_typ)))
-  CHECK_PAM_RET(pam_putenv_kv(pamh, "XDG_SESSION_CLASS", "user"))
-  CHECK_PAM_RET(pam_putenv_kv(pamh, "XDG_SEAT", "seat0"))
+                              xdg_ssession_type_str(session_typ)));
+  CHECK_PAM_RET(pam_putenv_kv(pamh, "XDG_SESSION_CLASS", "user"));
+  CHECK_PAM_RET(pam_putenv_kv(pamh, "XDG_SEAT", "seat0"));
   if (vt > 0) {
     char vtnr[16];
     (void)snprintf(vtnr, sizeof(vtnr), "%d", vt);
-    CHECK_PAM_RET(pam_putenv_kv(pamh, "XDG_VTNR", vtnr))
+    CHECK_PAM_RET(pam_putenv_kv(pamh, "XDG_VTNR", vtnr));
   }
-  CHECK_PAM_RET(pam_open_session(pamh, 0))
-  CHECK_PAM_RET(pam_setcred(pamh, PAM_REINITIALIZE_CRED))
+  CHECK_PAM_RET(pam_open_session(pamh, 0));
+  session_opened = true;
+  CHECK_PAM_RET(pam_setcred(pamh, PAM_REINITIALIZE_CRED));
 
   return pamh;
+
+fail:
+  if (pamh) {
+    if (session_opened) pam_close_session(pamh, 0);
+    if (cred_established) pam_setcred(pamh, PAM_DELETE_CRED);
+    pam_end(pamh, ret);
+  }
+  return NULL;
 }
 #undef CHECK_PAM_RET

@@ -97,16 +97,23 @@ static struct uint_point box_start = {.x = 0, .y = 0};
 #define STRFTIME_PREALLOC 64
 #define TM_YEAR_EPOCH 1900
 static char* fmt_time(const char* fmt) {
+  if (!fmt || *fmt == '\0') return strdup("");
   time_t tme = time(NULL);
-  struct tm tm = *localtime(&tme);
+  struct tm* ltm = localtime(&tme);
+  if (!ltm) return NULL;
+  struct tm tm = *ltm;
 
   size_t alloc_size = STRFTIME_PREALLOC;
   char* buf = malloc(alloc_size);
   if (!buf) return NULL;
   while (true) {
-    if (strftime(buf, alloc_size, fmt, &tm) != 0 && strlen(fmt) != 0)
+    if (strftime(buf, alloc_size, fmt, &tm) != 0)
       return buf;
 
+    if (alloc_size >= 4096) {
+      free(buf);
+      return NULL;
+    }
     alloc_size *= 2;
     char* nbuf = realloc(buf, alloc_size);
     if (!nbuf) {
@@ -392,19 +399,15 @@ uint8_t get_render_pos_offset(struct opts_field* self, uint8_t maxlen) {
 
 void print_head() {
   char* fmtd_time = fmt_time(g_config->behavior.timefmt);
-  size_t len_tm = utf8len(fmtd_time);
+  const char* time_str = fmtd_time ? fmtd_time : "";
+  size_t len_tm = utf8len(time_str);
 
-  // calculate the space available for the host name
   ssize_t hostname_size = BOX_WIDTH - (BOX_HMARGIN * 2) - len_tm - VALUES_SEPR;
   if (hostname_size < 0) hostname_size = 0;
 
-  // hostname doesn't just change on runtime,
-  // but the length of the time string might
   static char* NULLABLE hostname = NULL;
   static ssize_t hostname_calcd_size;
 
-  // save the truncated hostname and the length it truncated to,
-  // if said length changes recalculate this (and free previous str)
   if (!hostname || hostname_calcd_size != hostname_size) {
     if (hostname) free(hostname);
     hostname = trunc_gethostname(hostname_size, g_config->strings.ellipsis);
@@ -413,16 +416,14 @@ void print_head() {
 
   clean_line(box_start, HEAD_ROW);
 
-  // put hostname
   if (hostname_size)
     printf("\x1b[%dG\x1b[%sm%s\x1b[%sm", box_start.x + 1 + BOX_HMARGIN,
            g_config->colors.e_hostname, hostname ? hostname : "unknown",
            g_config->colors.fg);
 
-  // put date
   printf("\x1b[%dG\x1b[%sm%s\x1b[%sm",
          box_start.x + BOX_WIDTH - 1 - BOX_HMARGIN - (uint)len_tm,
-         g_config->colors.e_date, fmtd_time, g_config->colors.fg);
+         g_config->colors.e_date, time_str, g_config->colors.fg);
 
   free(fmtd_time);
 }
@@ -461,7 +462,7 @@ void print_session(struct session session, bool multiple) {
   if (multiple) {
     uint8_t maxlen = VALUE_MAXLEN - utf8len(g_config->strings.opts_pre) -
                      utf8len(g_config->strings.opts_post);
-    toprint += get_render_pos_offset(&of_session, maxlen);
+    toprint += get_render_pos_offset(&of_user, maxlen);
     size_t printlen = utf8seekn(toprint, maxlen) - toprint;
 
     printf("\r\x1b[%dC%s\x1b[%sm%.*s\x1b[%sm%s", box_start.x + VALUES_COL - 1,
@@ -489,7 +490,7 @@ void print_user(struct user user, bool multiple) {
   if (multiple) {
     uint8_t maxlen = VALUE_MAXLEN - utf8len(g_config->strings.opts_pre) -
                      utf8len(g_config->strings.opts_post);
-    toprint += get_render_pos_offset(&of_session, maxlen);
+    toprint += get_render_pos_offset(&of_user, maxlen);
     size_t printlen = utf8seekn(toprint, maxlen) - toprint;
 
     printf("\r\x1b[%dC%s\x1b[%sm%.*s\x1b[%sm%s", box_start.x + VALUES_COL - 1,
@@ -585,26 +586,46 @@ static bool status_caps = false;
 
 static int read_layout_led() {
   static const char SUFFIX[] = "::scrolllock";
-  DIR* dir = opendir("/sys/class/leds");
-  if (!dir) return -1;
+  static char led_paths[8][PATH_MAX];
+  static size_t led_count = 0;
+  static bool led_scanned = false;
+
+  if (!led_scanned) {
+    led_count = 0;
+    DIR* dir = opendir("/sys/class/leds");
+    if (!dir) return -1;
+    struct dirent* ent;
+    while ((ent = readdir(dir)) && led_count < LEN(led_paths)) {
+      size_t len = strlen(ent->d_name);
+      if (len < sizeof(SUFFIX) - 1 ||
+          strcmp(ent->d_name + len - (sizeof(SUFFIX) - 1), SUFFIX) != 0)
+        continue;
+      int n = snprintf(led_paths[led_count], sizeof(led_paths[led_count]),
+                       "/sys/class/leds/%s/brightness", ent->d_name);
+      if (n > 0 && (size_t)n < sizeof(led_paths[led_count])) led_count++;
+    }
+    closedir(dir);
+    led_scanned = true;
+  }
+
   int state = -1;
-  struct dirent* ent;
-  char path[PATH_MAX];
-  while ((ent = readdir(dir))) {
-    size_t len = strlen(ent->d_name);
-    if (len < sizeof(SUFFIX) - 1 ||
-        strcmp(ent->d_name + len - (sizeof(SUFFIX) - 1), SUFFIX) != 0)
+  for (size_t i = 0; i < led_count; i++) {
+    FILE* file = fopen(led_paths[i], "r");
+    if (!file) {
+      led_scanned = false;
       continue;
-    (void)snprintf(path, sizeof(path), "/sys/class/leds/%s/brightness",
-                   ent->d_name);
-    FILE* file = fopen(path, "r");
-    if (!file) continue;
+    }
     int brightness = 0;
-    if (fscanf(file, "%d", &brightness) == 1 && state < 1)
-      state = brightness > 0;
+    if (fscanf(file, "%d", &brightness) == 1) {
+      if (brightness > 0) {
+        state = 1;
+        (void)fclose(file);
+        break;
+      }
+      if (state < 0) state = 0;
+    }
     (void)fclose(file);
   }
-  closedir(dir);
   return state;
 }
 
@@ -681,12 +702,15 @@ void print_errno(const char* descr) {
 }
 
 void restore_all() {
-  // restore cursor pos, restore screen and show cursor
   (void)printf("\x1b[u\x1b[?47l\x1b[?25h");
+  (void)fflush(stdout);
   tcsetattr(STDOUT_FILENO, TCSANOW, &orig_term);
 }
 
 void signal_handler(int code) {
-  restore_all();
-  exit(code);
+  static const char seq[] = "\x1b[u\x1b[?47l\x1b[?25h";
+  ssize_t r = write(STDOUT_FILENO, seq, sizeof(seq) - 1);
+  (void)r;
+  tcsetattr(STDOUT_FILENO, TCSANOW, &orig_term);
+  _exit(128 + code);
 }

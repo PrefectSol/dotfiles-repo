@@ -1,21 +1,43 @@
 #!/bin/bash
+shopt -s nullglob
 dir=${XDG_DATA_HOME:-$HOME/.local/share}/distro/clipboard
 meta=$dir/.meta
+tmp=
+trap 'rm -rf "$tmp"' EXIT
+
+urldecode() {
+	local s=$1 out= c
+	while [[ $s == *%* ]]; do
+		out+=${s%%\%*}
+		s=${s#*\%}
+		if [[ $s =~ ^([0-9A-Fa-f]{2})(.*)$ ]]; then
+			printf -v c '\x'"${BASH_REMATCH[1]}"
+			out+=$c
+			s=${BASH_REMATCH[2]}
+		else
+			out+=%
+		fi
+	done
+	printf '%s%s' "$out" "$s"
+}
 
 restore() {
-	local path=$1 tmp u
+	local path=$1 u
 	case $path in
 	*.txt) xclip -selection clipboard -i "$path" ;;
 	*.uri)
 		tmp=$(mktemp -d)
 		{ echo copy; cat "$path"; } >"$tmp/gnome"
-		while IFS= read -r u; do
+		while IFS= read -r u || [[ -n $u ]]; do
+			u=${u%$'\r'}
 			u=${u#file://}
-			printf '%b\n' "${u//%/\\x}"
+			urldecode "$u"
+			printf '\n'
 		done <"$path" >"$tmp/paths"
 		distro-clipserve text/uri-list "$path" x-special/gnome-copied-files "$tmp/gnome" \
 			UTF8_STRING "$tmp/paths" text/plain "$tmp/paths"
 		rm -rf "$tmp"
+		tmp=
 		;;
 	*) xclip -selection clipboard -t "image/${path##*.}" -i "$path" ;;
 	esac
@@ -25,35 +47,37 @@ label() {
 	local path=$1 n text first size
 	case $path in
 	*.txt)
-		n=$(grep -c '' "$path")
-		text=$(head -c 400 "$path" | tr '\n\t' '  ' | tr -s ' ' | cut -c1-110)
+		n=$(awk 'END { print NR }' "$path")
+		text=$(head -c 4096 "$path" | tr -d '\0\r' | tr '\n\t' '  ' | tr -s ' ')
+		text=${text:0:110}
 		((n > 1)) && text+="  [$n lines]"
 		echo "$text"
 		;;
 	*.uri)
-		first=$(head -1 "$path")
+		IFS= read -r first <"$path" || true
+		first=${first%$'\r'}
 		first=${first#file://}
-		first=$(printf '%b' "${first//%/\\x}")
-		n=$(grep -c '' "$path")
+		first=$(urldecode "$first")
+		n=$(awk 'END { print NR }' "$path")
 		text="[files] ${first##*/}"
 		((n > 1)) && text+=" +$((n - 1))"
 		echo "$text"
 		;;
 	*)
-		size=$(file -b "$path" | grep -oE '[0-9]+ ?x ?[0-9]+' | head -1 | tr -d ' ')
+		size=$(file -b "$path" | grep -oE '(^|, )[0-9]+ ?x ?[0-9]+' | tail -1 | tr -d ', ')
 		echo "[img ${size:-?}]"
 		;;
 	esac
 }
 
 clear() {
-	rm -rf "$dir"/* "$meta"
+	rm -rf "$dir"/* "$meta" "$dir/.last"
 	xclip -selection clipboard -i /dev/null
 }
 
-case $1 in
+case ${1:-} in
 restore)
-	[[ -f $2 ]] && restore "$2"
+	[[ -f ${2:-} ]] && restore "$2"
 	exit 0
 	;;
 label)
@@ -66,18 +90,28 @@ clear)
 	exit 0
 	;;
 rm)
-	[[ $2 == "$dir"/* ]] && rm -f "$2" "$meta/${2##*/}"
+	[[ -n ${2:-} ]] || exit 0
+	base=$(realpath -m -- "$dir")
+	target=$(realpath -m -- "$2")
+	if [[ $target == "$base"/* && $target != "$base"/.* ]]; then
+		rm -f "$target" "$meta/${target##*/}"
+		if [[ -f $dir/.last && $(<"$dir/.last") == "${target##*/}" ]]; then
+			rm -f "$dir/.last"
+		fi
+	fi
 	exit 0
 	;;
 esac
 [[ -d $dir ]] || exit 0
+files=("$dir"/*)
+((${#files[@]})) || exit 0
 lines=()
 while read -r ts path; do
 	f=${path##*/}
 	[[ -f $meta/$f ]] || "$0" label "$path"
 	printf -v t '%(%H:%M)T' "${ts%.*}"
 	lines+=("$t  $(<"$meta/$f")"$'\t'"$path")
-done < <(stat -c '%Y %n' "$dir"/* 2>/dev/null | sort -rn)
+done < <(stat -c '%Y %n' "${files[@]}" 2>/dev/null | sort -rn)
 ((${#lines[@]})) || exit 0
 chosen=$(printf '%s\n' "${lines[@]}" | dmenu -P -l 8 -W 1120 -p clipboard -K v -d 'distro-clip rm "$1"' "$@")
 case $? in
@@ -92,3 +126,4 @@ path=${chosen##*$'\t'}
 [[ $chosen == *$'\t'* && -f $path ]] || exit 0
 restore "$path"
 touch "$path"
+printf '%s\n' "${path##*/}" >"$dir/.last"

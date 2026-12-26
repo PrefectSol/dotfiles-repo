@@ -10,17 +10,19 @@ vim.opt.shiftwidth = 4
 vim.opt.expandtab = true
 vim.opt.smartindent = true
 vim.opt.textwidth = 120
-vim.opt.langmap = "ФИСВУАПРШОЛДЬТЩЗЙКЫЕГМЦЧНЯ;ABCDEFGHIJKLMNOPQRSTUVWXYZ,"
-    .. "фисвуапршолдьтщзйкыегмцчня;abcdefghijklmnopqrstuvwxyz"
-vim.g.clipboard = {
-    name = "xclip",
-    copy = {
-        ["+"] = { "xclip", "-quiet", "-i", "-selection", "clipboard" },
-        ["*"] = { "xclip", "-quiet", "-i", "-selection", "primary" },
-    },
-    paste = {
-        ["+"] = { "sh", "-c", "xclip -o -selection clipboard 2>/dev/null" },
-        ["*"] = { "sh", "-c", "xclip -o -selection primary 2>/dev/null" },
-    },
-    cache_enabled = 1,
-}
+vim.opt.langmap = "ФИСВУАПРШОЛДЬТЩЗЙКЫЕГМЦЧНЯЖ;ABCDEFGHIJKLMNOPQRSTUVWXYZ:,"
+    .. "фисвуапршолдьтщзйкыегмцчняж;abcdefghijklmnopqrstuvwxyz\\;"
+if vim.env.DISPLAY and vim.fn.executable("xclip") == 1 then
+    vim.g.clipboard = {
+        name = "xclip",
+        copy = {
+            ["+"] = { "xclip", "-quiet", "-i", "-selection", "clipboard" },
+            ["*"] = { "xclip", "-quiet", "-i", "-selection", "primary" },
+        },
+        paste = {
+            ["+"] = { "sh", "-c", "xclip -o -selection clipboard 2>/dev/null" },
+            ["*"] = { "sh", "-c", "xclip -o -selection primary 2>/dev/null" },
+        },
+        cache_enabled = 0,
+    }
+end

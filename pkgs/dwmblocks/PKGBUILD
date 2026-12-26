@@ -1,6 +1,6 @@
 pkgname=dwmblocks
 pkgver=0.469e684
-pkgrel=5
+pkgrel=6
 pkgdesc='Async modular status bar for dwm'
 arch=(x86_64)
 url=https://github.com/UtkarshVerma/dwmblocks-async

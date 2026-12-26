@@ -19,7 +19,6 @@ man-pages
 reflector
 pacman-contrib
 bash-completion
-zsh
 terminus-font
 htop
 earlyoom
@@ -36,10 +35,6 @@ wireplumber
 rtkit
 
 # x11
-xorg-server
-xorg-xrandr
-xorg-xsetroot
-xorg-xset
 xorg-xprop
 xorg-xinput
 mesa

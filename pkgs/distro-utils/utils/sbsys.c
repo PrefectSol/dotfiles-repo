@@ -38,18 +38,27 @@ mem(void)
 {
 	unsigned long long total = 0, avail = 0, v;
 	char line[128];
+	int got = 0, pct;
 	FILE *fp;
 
 	if (!(fp = fopen("/proc/meminfo", "r")))
 		return 0;
 	while (fgets(line, sizeof(line), fp)) {
-		if (sscanf(line, "MemTotal: %llu kB", &v) == 1)
+		if (sscanf(line, "MemTotal: %llu kB", &v) == 1) {
 			total = v;
-		else if (sscanf(line, "MemAvailable: %llu kB", &v) == 1)
+			got |= 1;
+		} else if (sscanf(line, "MemAvailable: %llu kB", &v) == 1) {
 			avail = v;
+			got |= 2;
+		}
+		if (got == 3)
+			break;
 	}
 	fclose(fp);
-	return total ? (int)((total - avail) * 100.0 / total + 0.5) : 0;
+	if (!total || avail >= total)
+		return 0;
+	pct = (int)((total - avail) * 100.0 / total + 0.5);
+	return pct < 0 ? 0 : pct > 100 ? 100 : pct;
 }
 
 static unsigned long long
@@ -94,9 +103,11 @@ static void
 human(char *b, size_t n, double v)
 {
 	static const char *u[] = { "B", "KB", "MB", "GB", "TB" };
-	char num[8];
+	char num[32];
 	int i = 0;
 
+	if (v < 0)
+		v = 0;
 	while (v >= 999.5 && i < 4) {
 		v /= 1024;
 		i++;
@@ -120,8 +131,8 @@ main(int argc, char *argv[])
 	const char *what = argc > 1 ? argv[1] : "mem";
 	unsigned long long a, b, pa = 0, pb = 0;
 	double t = now(), pt = 0, dt;
-	char path[256], down[16], up[16], val[32];
-	int have = 0, pct = 0;
+	char path[256], tmp[280], down[40], up[40], val[96];
+	int have = 0, pct = 0, iscpu;
 	FILE *fp;
 
 	if (!strcmp(what, "mem")) {
@@ -129,20 +140,27 @@ main(int argc, char *argv[])
 		center("mem", val, 4);
 		return 0;
 	}
-	snprintf(path, sizeof(path), "%s/sb-sys-%s", dir ? dir : "/tmp", what);
+	iscpu = !strcmp(what, "cpu");
+	if (!iscpu && strcmp(what, "net")) {
+		fprintf(stderr, "usage: sb-sys [cpu|mem|net]\n");
+		return 1;
+	}
+	snprintf(path, sizeof(path), "%s/sb-sys-%s", dir && *dir ? dir : "/tmp", what);
 	if ((fp = fopen(path, "r"))) {
 		have = fscanf(fp, "%lf %llu %llu", &pt, &pa, &pb) == 3;
 		fclose(fp);
 	}
-	if (!strcmp(what, "cpu"))
+	if (iscpu)
 		cpu(&a, &b);
 	else
 		net(&a, &b);
-	if ((fp = fopen(path, "w"))) {
+	snprintf(tmp, sizeof(tmp), "%s.%ld.tmp", path, (long)getpid());
+	if ((fp = fopen(tmp, "w"))) {
 		fprintf(fp, "%f %llu %llu\n", t, a, b);
-		fclose(fp);
+		if (ferror(fp) || fclose(fp) != 0 || rename(tmp, path) != 0)
+			unlink(tmp);
 	}
-	if (!strcmp(what, "cpu")) {
+	if (iscpu) {
 		if (have && a > pa && b >= pb)
 			pct = (int)(100 * (1.0 - (double)(b - pb) / (a - pa)) + 0.5);
 		snprintf(val, sizeof(val), "%d%%", pct < 0 ? 0 : pct > 100 ? 100 : pct);

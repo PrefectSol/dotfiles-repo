@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-import os, re, struct, zlib
+import os, struct, zlib
 
 repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 pal = {}
 with open(os.path.join(repo, "theme/palette")) as f:
     for line in f:
-        if line.strip():
-            k, v = line.split()
+        s = line.strip()
+        if s and not s.startswith("#"):
+            k, v = s.split()
             pal[k] = v
 
 c = lambda k: "#" + pal[str(k)]
@@ -53,7 +54,7 @@ def grub():
     for i, (text, color) in enumerate(parts):
         footer.append((text, color, col))
         col += (len(text) + (1 if i % 2 == 0 else 2)) * CHAR
-    right = (col - 2 * CHAR) + 2 * CHAR
+    right = col
 
     out = f'''title-text: ""
 desktop-color: "{c(0)}"
@@ -270,22 +271,35 @@ def firefox():
 }}
 """
     hdr("pkgs/distro-desktop/files/share/firefox/palette.css", css)
-    hdr("pkgs/distro-desktop/files/share/firefox/newtab.html", f"""<!DOCTYPE html>
-<html>
-<head>
-<meta charset="utf-8">
-<title>New Tab</title>
-<style>
-html, body {{
-	margin: 0;
-	height: 100%;
-	background: transparent;
-}}
-</style>
-</head>
-<body></body>
-</html>
-""")
+
+
+def mpv():
+    path = os.path.join(repo, "pkgs/distro-desktop/files/share/mpv/mpv.conf")
+    updates = {
+        "osd-color": f'osd-color="{c(7)}"',
+        "osd-border-color": f'osd-border-color="{c(0)}"',
+        "background-color": f'background-color="{c(0)}"',
+    }
+    with open(path) as f:
+        lines = f.read().splitlines()
+    out = [updates.get(line.split("=", 1)[0].strip(), line) for line in lines]
+    with open(path, "w") as f:
+        f.write("\n".join(out) + "\n")
+
+
+def yazi():
+    path = os.path.join(repo, "pkgs/distro-desktop/files/share/yazi/init.lua")
+    with open(path) as f:
+        lines = f.read().splitlines()
+    out = []
+    for line in lines:
+        if 'ui.Text(""):area(self._area):bg(' in line:
+            prefix, rest = line.split(":bg(", 1)
+            _, suffix = rest.split(")", 1)
+            line = f'{prefix}:bg("{c("preview")}"){suffix}'
+        out.append(line)
+    with open(path, "w") as f:
+        f.write("\n".join(out) + "\n")
 
 
 vtrgb()
@@ -295,4 +309,6 @@ zathura()
 panel()
 suckless()
 firefox()
+mpv()
+yazi()
 png(os.path.join(repo, "theme/solid.png"), 1, 1, lambda x, y: rgba(0))

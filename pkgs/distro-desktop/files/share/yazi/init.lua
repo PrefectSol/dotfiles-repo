@@ -37,7 +37,7 @@ function Status:info()
 		return ""
 	end
 
-	local user = ya.user_name and ya.user_name(h.cha.uid) or tostring(h.cha.uid)
+	local user = h.cha.uid and (ya.user_name and ya.user_name(h.cha.uid) or tostring(h.cha.uid)) or ""
 	local time = math.floor(h.cha.mtime or 0)
 	return string.format(
 		" %s  %s  %s  %s",
@@ -48,16 +48,27 @@ function Status:info()
 	)
 end
 
+local dirsize_cache = { url = nil, count = -1, text = "" }
+
 function Status:dirsize()
+	local url = tostring(self._current.cwd)
 	local files = self._current.files
+	local n = #files
+	if dirsize_cache.url == url and dirsize_cache.count == n then
+		return dirsize_cache.text
+	end
 	local total = 0
-	for i = 1, #files do
+	for i = 1, n do
 		local f = files[i]
 		if f and f.cha and not f.cha.is_dir then
 			total = total + (f.cha.len or 0)
 		end
 	end
-	return ya.readable_size(total) .. "  "
+	local text = ya.readable_size(total) .. "  "
+	dirsize_cache.url = url
+	dirsize_cache.count = n
+	dirsize_cache.text = text
+	return text
 end
 
 function Status:position()

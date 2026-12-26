@@ -26,37 +26,52 @@ status status_new(const block *const blocks,
     return status;
 }
 
+static void status_append(char *const dst, size_t *const len,
+                          const size_t cap, const char *const src) {
+    if (*len >= cap - 1) {
+        return;
+    }
+    const size_t avail = cap - 1 - *len;
+    const size_t n = strnlen(src, avail);
+    (void)memcpy(dst + *len, src, n);
+    *len += n;
+    dst[*len] = '\0';
+}
+
 bool status_update(status *const status) {
     (void)strncpy(status->previous, status->current, LEN(status->current));
+    status->previous[LEN(status->previous) - 1] = '\0';
     status->current[0] = '\0';
+    size_t len = 0;
+    const size_t cap = LEN(status->current);
 
     for (unsigned short i = 0; i < status->block_count; ++i) {
         const block *const block = &status->blocks[i];
 
         if (strlen(block->output) > 0) {
 #if LEADING_DELIMITER
-            (void)strncat(status->current, DELIMITER, LEN(DELIMITER));
+            status_append(status->current, &len, cap, DELIMITER);
 #else
-            if (status->current[0] != '\0') {
-                (void)strncat(status->current, DELIMITER, LEN(DELIMITER));
+            if (len > 0) {
+                status_append(status->current, &len, cap, DELIMITER);
             }
 #endif
 
 #if CLICKABLE_BLOCKS
             if (block->signal > 0) {
                 const char signal[] = {(char)block->signal, '\0'};
-                (void)strncat(status->current, signal, LEN(signal));
+                status_append(status->current, &len, cap, signal);
             }
 #endif
 
-            (void)strncat(status->current, block->icon, LEN(block->output));
-            (void)strncat(status->current, block->output, LEN(block->output));
+            status_append(status->current, &len, cap, block->icon);
+            status_append(status->current, &len, cap, block->output);
         }
     }
 
 #if TRAILING_DELIMITER
-    if (status->current[0] != '\0') {
-        (void)strncat(status->current, DELIMITER, LEN(DELIMITER));
+    if (len > 0) {
+        status_append(status->current, &len, cap, DELIMITER);
     }
 #endif
 

@@ -75,6 +75,9 @@
 		background: var(--d-page) !important;
 		box-shadow: inset 0 1px var(--d-bg) !important;
 	}
+	:root[distro-dark] #tabbrowser-tabpanels {
+		background: var(--d-bg) !important;
+	}
 	:root[distro-opaque] #tabbrowser-tabpanels {
 		background: #ffffff !important;
 	}
@@ -86,21 +89,14 @@
 		outline: none !important;
 		border-radius: 0 !important;
 	}
-	#sidebar-launcher-splitter {
-		width: 2px !important;
-		min-width: 2px !important;
-		margin: 0 !important;
-		border: none !important;
-		background: var(--d-line) !important;
-	}
 
 	.titlebar-buttonbox-container, .titlebar-spacer, #PersonalToolbar,
 	#firefox-view-button, #alltabs-button, #sidebar-button, #fxa-toolbar-menu-button,
 	#reset-pbm-toolbar-button, #smartwindow-group-tabs-button, #ai-window-toggle, #vertical-spacer,
 	#star-button-box, #pageActionButton, #reader-mode-button, #picture-in-picture-button,
-	#translations-button, #tracking-protection-icon-container,
+	#translations-button,
 	#identity-icon-label, #trust-label, .searchmode-switcher, .urlbar-page-action,
-	#sidebar-tools-and-extensions-splitter, .tab-secondary-label {
+	.tab-secondary-label {
 		display: none !important;
 	}
 
@@ -117,25 +113,19 @@
 		border-inline-start: none !important;
 	}
 	#nav-bar {
-		position: relative !important;
 		padding-block: 6px !important;
 	}
 	#nav-bar toolbarspring {
-		display: none !important;
-	}
-	#downloads-button {
-		margin-inline-start: auto !important;
+		flex: 1 1 0 !important;
+		min-width: 0 !important;
+		max-width: none !important;
 	}
 	#urlbar-container {
-		position: absolute !important;
-		inset-block: 0 !important;
-		inset-inline-start: max(120px, calc(50% - 400px)) !important;
-		inset-inline-end: max(120px, calc(50% - 400px)) !important;
-		width: auto !important;
-		max-width: none !important;
+		flex: 100 1 800px !important;
+		max-width: 800px !important;
 		min-width: 0 !important;
-		margin: 0 !important;
-		padding: 0 !important;
+		margin-inline: auto !important;
+		padding-block: 0 !important;
 		display: flex !important;
 		align-items: center !important;
 	}

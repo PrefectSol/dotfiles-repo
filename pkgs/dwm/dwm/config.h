@@ -25,6 +25,7 @@ static const char *colors[][3]     = {
 
 static const char *tags[]    = { "dev", "cmd", "web", "gen", "chat" };
 static const char *alttags[] = { "[dev]", "[cmd]", "[web]", "[gen]", "[chat]" };
+_Static_assert(LENGTH(alttags) == LENGTH(tags), "alttags/tags mismatch");
 
 static const char *titlesuffix[] = { " — Mozilla Firefox", " - Mozilla Firefox" };
 
@@ -42,11 +43,11 @@ static const Layout layouts[] = {
 	{ MODKEY,           KEY, comboview, {.ui = 1 << TAG} }, \
 	{ MODKEY|ShiftMask, KEY, tag,       {.ui = 1 << TAG} },
 
-static char dmenumon[2] = "0";
+static char dmenumon[4] = "0";
 static const char *dmenucmd[]   = { "distro-run", "-m", dmenumon, NULL };
 static const char *termcmd[]    = { "st", NULL };
-static const char *logoutcmd[]  = { "distro-logout", NULL };
-static const char *clipcmd[]    = { "distro-clip", NULL };
+static const char *logoutcmd[]  = { "distro-logout", "-m", dmenumon, NULL };
+static const char *clipcmd[]    = { "distro-clip", "-m", dmenumon, NULL };
 static const char *panelcmd[]   = { "distro-panel", NULL };
 static const char *shotcmd[]    = { "flameshot", "gui", NULL };
 static const char *shotfull[]   = { "flameshot", "full", "-c", NULL };

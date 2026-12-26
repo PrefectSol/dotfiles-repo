@@ -88,16 +88,15 @@ struct child_msg {
   bool err;
 };
 
-/// block until X returns the display number or an error occurs
 static bool x_get_display(const int xorg_pipefd[2], int* display) {
   char buffer[XORG_MESSAGE_LENGTH];
   bool status;
 
   close(xorg_pipefd[1]);
   ssize_t bytes_read = read(xorg_pipefd[0], buffer, sizeof(buffer) - 1);
-  buffer[bytes_read] = '\0';
 
   if (bytes_read > 0) {
+    buffer[bytes_read] = '\0';
     char* endptr;
     int val = (int)strtol(buffer, &endptr, 10);
     if (endptr == buffer) {
@@ -178,6 +177,11 @@ static void launch_with_xorg_server(struct config* config,
 
   (void)fflush(NULL);
   pid_t xorg_pid = fork();
+  if (xorg_pid < 0) {
+    close(xorg_pipefd[0]);
+    close(xorg_pipefd[1]);
+    _exit(EXIT_FAILURE);
+  }
   if (xorg_pid == 0) {
     start_xorg_server(pw, envlist, xorg_pipefd);
   }
@@ -190,21 +194,29 @@ static void launch_with_xorg_server(struct config* config,
     _exit(EXIT_FAILURE);
   }
 
-  char* display_env;
-  asprintf(&display_env, "DISPLAY=:%d", display);
-  if (!display_env) {
+  char* display_env = NULL;
+  if (asprintf(&display_env, "DISPLAY=:%d", display) == -1 || !display_env) {
     (void)fputs("failure allocating memory for DISPLAY string\n", stderr);
+    kill(xorg_pid, SIGTERM);
+    waitpid(xorg_pid, NULL, 0);
     _exit(EXIT_FAILURE);
   }
-  // convert back for convenient push-ing
   push_dyn_arr((void***)&envlist, display_env);
   if (!envlist) {
+    free(display_env);
     (void)fputs("failure allocating memory for DISPLAY env\n", stderr);
+    kill(xorg_pid, SIGTERM);
+    waitpid(xorg_pid, NULL, 0);
     _exit(EXIT_FAILURE);
   }
 
   (void)fflush(NULL);
   pid_t xorg_session_pid = fork();
+  if (xorg_session_pid < 0) {
+    kill(xorg_pid, SIGTERM);
+    waitpid(xorg_pid, NULL, 0);
+    _exit(EXIT_FAILURE);
+  }
   if (xorg_session_pid == 0) {
     if (config->behavior.bypass_shell_login)
       session_exec_exec(exec, envlist);
@@ -291,7 +303,12 @@ inline static void forked(struct config* config, int pipefd[2],
 #undef SEND_ERR
 #undef DUMMY_READ
 
-// NOLINTBEGIN(readability-function-cognitive-complexity)
+static void close_pam_session(pam_handle_t* pamh) {
+  pam_setcred(pamh, PAM_DELETE_CRED);
+  pam_close_session(pamh, 0);
+  pam_end(pamh, PAM_SUCCESS);
+}
+
 bool launch(char* user, char* passwd, struct session session, void (*cb)(void),
             struct config* config) {
   struct passwd* pw = getpwnam(user);
@@ -317,6 +334,7 @@ bool launch(char* user, char* passwd, struct session session, void (*cb)(void),
     } else if (env_ret.error_flag == PAMH_ERR_NOERRNO) {
       print_err(env_ret.errfn);
     }
+    close_pam_session(pamh);
     return false;
   }
 
@@ -326,23 +344,46 @@ bool launch(char* user, char* passwd, struct session session, void (*cb)(void),
                &config->behavior.user_source);
   char** envlist = (char**)vec_as_raw(envlist_vec);
   if (!envlist) {
+    vec_free(&envlist_vec);
+    close_pam_session(pamh);
     print_err("vec alloc error");
     return false;
   }
 
   int pipefd[2];
-  pipe(pipefd);
+  if (pipe(pipefd) == -1) {
+    free_envlist(envlist);
+    close_pam_session(pamh);
+    print_errno("pipe");
+    return false;
+  }
 
-  uint pid = fork();
+  pid_t pid = fork();
+  if (pid < 0) {
+    close(pipefd[0]);
+    close(pipefd[1]);
+    free_envlist(envlist);
+    close_pam_session(pamh);
+    print_errno("fork");
+    return false;
+  }
   if (pid == 0)
     forked(config, pipefd, pw, user, &session, envlist);
   else {
     struct child_msg msg;
-    read(pipefd[0], &msg, sizeof(struct child_msg));
+    ssize_t nread = read(pipefd[0], &msg, sizeof(struct child_msg));
     close(pipefd[0]);
-    if (msg.err) {
-      errno = msg._errno;
-      print_errno(msg.msg);
+    if (nread != (ssize_t)sizeof(struct child_msg) || msg.err) {
+      close(pipefd[1]);
+      waitpid(pid, NULL, 0);
+      free_envlist(envlist);
+      close_pam_session(pamh);
+      if (nread == (ssize_t)sizeof(struct child_msg) && msg.err) {
+        errno = msg._errno;
+        print_errno(msg.msg);
+      } else {
+        print_errno("read");
+      }
       return false;
     }
 
@@ -351,12 +392,12 @@ bool launch(char* user, char* passwd, struct session session, void (*cb)(void),
     (void)fflush(stdout);
     close(pipefd[1]);
 
-    int exit_code;
-    waitpid((pid_t)pid, &exit_code, 0);
+    int exit_code = 0;
+    while (waitpid(pid, &exit_code, 0) == -1 && errno == EINTR) {
+    }
 
-    pam_setcred(pamh, PAM_DELETE_CRED);
-    pam_close_session(pamh, 0);
-    pam_end(pamh, PAM_SUCCESS);
+    free_envlist(envlist);
+    close_pam_session(pamh);
 
     if (exit_code != 0) return false;
     exit(0);
@@ -364,4 +405,3 @@ bool launch(char* user, char* passwd, struct session session, void (*cb)(void),
 
   return true;
 }
-// NOLINTEND(readability-function-cognitive-complexity)

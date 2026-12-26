@@ -1,14 +1,15 @@
 pkgname=distro-desktop
 pkgver=0.1
-pkgrel=102
+pkgrel=106
 pkgdesc='dwm desktop session'
 arch=(any)
 license=(MIT)
 install=distro-desktop.install
-depends=(dwm st dmenu dwmblocks distro-panel distro-utils lidm picom xclip file xwallpaper flameshot yazi ueberzugpp poppler 7zip jq fd ripgrep fzf zoxide firefox
-  xdg-utils vimix-cursors mpv nsxiv zathura zathura-pdf-poppler
+depends=(dwm st dmenu dwmblocks distro-panel distro-utils lidm picom xclip file xwallpaper flameshot yazi ueberzugpp poppler 7zip jq fd ripgrep fzf zoxide firefox neovim
+  xdg-utils vimix-cursors mpv nsxiv zathura zathura-pdf-poppler wireplumber
   dunst libnotify zsh zsh-completions zsh-autosuggestions zsh-syntax-highlighting adw-gtk-theme dconf
   polkit-gnome xdg-desktop-portal-gtk xf86-input-libinput
+  ttf-jetbrains-mono ttf-jetbrains-mono-nerd noto-fonts
   xorg-server xorg-xrdb xorg-xset xorg-setxkbmap xorg-xsetroot xorg-xrandr)
 
 package() {
@@ -19,6 +20,7 @@ package() {
   install -Dm644 -t "$pkgdir/usr/share/distro" "$f/share/picom.conf" "$f/share/Xresources" "$t/palette" "$t/solid.png"
   install -Dm644 "$t/dunstrc" "$pkgdir/usr/share/distro/dunstrc"
   install -Dm644 "$t/zathurarc" "$pkgdir/etc/zathurarc"
+  install -Dm644 "$f/share/mpv/mpv.conf" "$pkgdir/etc/mpv/mpv.conf"
   install -Dm644 "$f/share/mimeapps.list" "$pkgdir/etc/xdg/mimeapps.list"
   install -Dm644 "$f/share/profile.sh" "$pkgdir/etc/profile.d/distro.sh"
   install -Dm644 "$f/share/zsh/zshrc" "$pkgdir/etc/zsh/zshrc"
@@ -35,8 +37,7 @@ package() {
   install -Dm644 "$f/share/firefox/policies.json" "$pkgdir/usr/lib/firefox/distribution/policies.json"
   install -Dm644 "$f/share/firefox/autoconfig.js" "$pkgdir/usr/lib/firefox/defaults/pref/autoconfig.js"
   install -Dm644 "$f/share/firefox/distro.cfg" "$pkgdir/usr/lib/firefox/distro.cfg"
-  install -Dm644 -t "$pkgdir/usr/share/distro/firefox" "$f/share/firefox/palette.css" "$f/share/firefox/chrome.css" "$f/share/firefox/agent.css" "$f/share/firefox/frame.js" "$f/share/firefox/newtab.html"
-  install -Dm644 "$f/share/flameshot.ini" "$pkgdir/etc/xdg/flameshot/flameshot.ini"
+  install -Dm644 -t "$pkgdir/usr/share/distro/firefox" "$f/share/firefox/palette.css" "$f/share/firefox/chrome.css" "$f/share/firefox/newtab.html"
   install -Dm644 "$f/share/gtk/settings3.ini" "$pkgdir/etc/xdg/gtk-3.0/settings.ini"
   install -Dm644 "$f/share/gtk/settings4.ini" "$pkgdir/etc/xdg/gtk-4.0/settings.ini"
   install -Dm644 "$f/share/dconf/profile" "$pkgdir/etc/dconf/profile/user"

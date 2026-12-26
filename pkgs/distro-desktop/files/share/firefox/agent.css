@@ -1,8 +1,0 @@
-@-moz-document url(chrome://browser/content/browser.xhtml) {
-	.buttons-wrapper {
-		display: none !important;
-	}
-	.wrapper {
-		width: 100% !important;
-	}
-}

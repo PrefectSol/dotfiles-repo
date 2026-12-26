@@ -1,12 +1,19 @@
 #!/bin/sh
 sink=@DEFAULT_AUDIO_SINK@
-case $1 in
-up) wpctl set-mute $sink 0; wpctl set-volume -l 1.5 $sink 5%+ ;;
-down) wpctl set-mute $sink 0; wpctl set-volume $sink 5%- ;;
-mute) wpctl set-mute $sink toggle ;;
+case ${1:-} in
+up) wpctl set-mute "$sink" 0 && wpctl set-volume -l 1.5 "$sink" 5%+ ;;
+down) wpctl set-mute "$sink" 0 && wpctl set-volume "$sink" 5%- ;;
+mute) wpctl set-mute "$sink" toggle ;;
 *) echo "usage: distro-volume up|down|mute" >&2; exit 1 ;;
-esac
-set -- $(wpctl get-volume $sink)
-vol=$(awk -v v="$2" 'BEGIN { printf "%d", v * 100 + 0.5 }')
-[ "$3" = "[MUTED]" ] && text=muted || text="$vol%"
-notify-send -a volume -u low -t 1500 -h string:x-dunst-stack-tag:volume -h int:value:"$vol" volume "$text"
+esac || exit 1
+out=$(wpctl get-volume "$sink") || exit 1
+set -f
+set -- $out
+set +f
+[ -n "${2:-}" ] || exit 1
+vol=$(LC_ALL=C awk -v v="$2" 'BEGIN { printf "%d", v * 100 + 0.5 }')
+bar=$vol
+[ "$bar" -gt 100 ] && bar=100
+[ "$bar" -lt 0 ] && bar=0
+[ "${3:-}" = "[MUTED]" ] && text=muted || text="$vol%"
+notify-send -a volume -u low -t 1500 -h string:x-dunst-stack-tag:volume -h int:value:"$bar" volume "$text"

@@ -51,8 +51,8 @@ int main(int argc, char* argv[]) {
 #ifdef LIDM_BUILD_TS
       time_t ts = LIDM_BUILD_TS;
       char date_buf[DATESTR_MAXBUFSIZE];
-      builddate = date_buf;
-      if (strftime(date_buf, 0xff, "%Y-%m-%dT%H:%M:%SZ", localtime(&ts)) > 0)
+      struct tm* tm = localtime(&ts);
+      if (tm && strftime(date_buf, sizeof(date_buf), "%Y-%m-%dT%H:%M:%SZ", tm) > 0)
         builddate = date_buf;
 #endif
 #ifdef COMPILER_VERSION
@@ -90,5 +90,5 @@ int main(int argc, char* argv[]) {
   setup_sigterm();
 
   int ret = load(&users, &sessions);
-  if (ret == 0) execl(argv[0], argv[0], NULL);
+  if (ret == 0) execv(argv[0], argv);
 }

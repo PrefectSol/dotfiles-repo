@@ -12,8 +12,15 @@ user=${SUDO_USER:-}
 home=$(getent passwd "$user" | cut -d: -f6)
 group=$(id -gn "$user")
 
-printf '%s ALL=(ALL) NOPASSWD: ALL\n' "$user" | install -m 440 /dev/stdin /etc/sudoers.d/99-setup
-trap 'rm -f /etc/sudoers.d/99-setup' EXIT
+sudoers_tmp=$(mktemp)
+cleanup() { rm -f /etc/sudoers.d/99-setup "$sudoers_tmp"; }
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+printf '%s ALL=(ALL) NOPASSWD: ALL\n' "$user" > "$sudoers_tmp"
+visudo -cf "$sudoers_tmp" >/dev/null || die "invalid sudoers entry"
+install -m 440 "$sudoers_tmp" /etc/sudoers.d/99-setup
+rm -f "$sudoers_tmp"
 
 grub=0
 pacman -Q grub &>/dev/null && [[ -f /boot/grub/grub.cfg ]] && grub=1
@@ -23,11 +30,20 @@ tune_pacman /etc/pacman.conf
 
 log "system overlay"
 cmdline=$(grep -s '^GRUB_CMDLINE_LINUX=' /etc/default/grub || true)
+cmdline_def=$(grep -s '^GRUB_CMDLINE_LINUX_DEFAULT=' /etc/default/grub || true)
 if ((grub)); then
 	install_overlay "$repo/system" /
 	if [[ -n $cmdline ]]; then
 		sed -i '/^GRUB_CMDLINE_LINUX=/d' /etc/default/grub
-		echo "$cmdline" >> /etc/default/grub
+		printf '%s\n' "$cmdline" >> /etc/default/grub
+	fi
+	if [[ -n $cmdline_def ]]; then
+		val=${cmdline_def#GRUB_CMDLINE_LINUX_DEFAULT=}
+		val=${val#[\"\']}
+		val=${val%[\"\']}
+		[[ " $val " == *" fbcon=nodefer "* ]] || val="${val:+$val }fbcon=nodefer"
+		sed -i '/^GRUB_CMDLINE_LINUX_DEFAULT=/d' /etc/default/grub
+		printf 'GRUB_CMDLINE_LINUX_DEFAULT="%s"\n' "$val" >> /etc/default/grub
 	fi
 else
 	install_overlay "$repo/system" / '^etc/(default/grub|grub\.d/)'
@@ -73,7 +89,7 @@ if ((grub)); then
 else
 	for e in /boot/loader/entries/*.conf /efi/loader/entries/*.conf /boot/efi/loader/entries/*.conf; do
 		[[ -f $e ]] || continue
-		grep -q fbcon=nodefer "$e" || sed -i -E '/^options/ s/$/ fbcon=nodefer/' "$e"
+		grep -q fbcon=nodefer "$e" || sed -i -E '0,/^options[[:space:]]/ s/^(options[[:space:]].*)$/\1 fbcon=nodefer/' "$e"
 	done
 fi
 

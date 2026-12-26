@@ -1,6 +1,7 @@
 #include "x11.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <xcb/xcb.h>
 #include <xcb/xproto.h>
@@ -8,6 +9,7 @@
 x11_connection *x11_connection_open(void) {
     xcb_connection_t *const connection = xcb_connect(NULL, NULL);
     if (xcb_connection_has_error(connection)) {
+        xcb_disconnect(connection);
         (void)fprintf(stderr, "error: could not connect to X server\n");
         return NULL;
     }
@@ -31,6 +33,7 @@ int x11_set_root_name(x11_connection *const connection, const char *name) {
 
     xcb_generic_error_t *error = xcb_request_check(connection, cookie);
     if (error != NULL) {
+        free(error);
         (void)fprintf(stderr, "error: could not set X root name\n");
         return 1;
     }

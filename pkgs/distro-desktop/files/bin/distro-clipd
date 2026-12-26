@@ -1,69 +1,99 @@
 #!/bin/bash
+shopt -s nullglob
 dir=${XDG_DATA_HOME:-$HOME/.local/share}/distro/clipboard
-old=${XDG_CACHE_HOME:-$HOME/.cache}/distro-clip
 max=${DISTRO_CLIP_MAX:-128}
-if [[ -d $old && ! -d $dir ]]; then
-	mkdir -p "${dir%/*}"
-	mv "$old" "$dir"
-fi
 mkdir -p "$dir"
 chmod 700 "$dir"
-newest=$(ls -1t "$dir" | head -1)
-last=
-file=
-if [[ -n $newest ]]; then
-	last=${newest%.*}
-	file=$dir/$newest
-	distro-clip restore "$file"
+
+tmp=
+watch_pid=
+cleanup() {
+	rm -f "$tmp"
+	[[ -n $watch_pid ]] && kill "$watch_pid" 2>/dev/null
+}
+trap cleanup EXIT
+trap 'exit 0' INT TERM HUP
+
+exec {wfd}< <(distro-clipwatch)
+watch_pid=$!
+
+skip_set=0
+files=("$dir"/*)
+if ((${#files[@]})); then
+	newest=$(stat -c '%Y %n' "${files[@]}" 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-)
+	if [[ -n $newest && -f $newest ]]; then
+		printf '%s\n' "${newest##*/}" >"$dir/.last"
+		distro-clip restore "$newest" && skip_set=1
+	fi
 fi
 
 store() {
-	local tmp=$1 ext=$2 sum old
-	sum=$(sha1sum "$tmp" | cut -c1-16)
-	if [[ $sum == "$last" ]]; then
-		rm -f "$tmp"
+	local file=$1 ext=$2 sum cur old
+	local -a entries
+	sum=$(sha1sum "$file" | cut -c1-16)
+	cur=
+	[[ -f $dir/.last ]] && cur=$(<"$dir/.last")
+	if [[ $sum.$ext == "$cur" && -f $dir/$sum.$ext ]]; then
+		rm -f "$file"
 		return
 	fi
-	last=$sum
-	file=$dir/$sum.$ext
+	printf '%s\n' "$sum.$ext" >"$dir/.last"
 	if [[ -e $dir/$sum.$ext ]]; then
-		rm -f "$tmp"
+		rm -f "$file"
 		touch "$dir/$sum.$ext"
 	else
-		mv "$tmp" "$dir/$sum.$ext"
+		mv "$file" "$dir/$sum.$ext"
 		distro-clip label "$dir/$sum.$ext"
 	fi
-	ls -1t "$dir" | tail -n +$((max + 1)) | while IFS= read -r old; do
-		rm -f "$dir/$old" "$dir/.meta/$old"
-	done
+	entries=("$dir"/*)
+	if ((${#entries[@]} > max)); then
+		stat -c '%Y %n' "${entries[@]}" 2>/dev/null | sort -rn | tail -n +$((max + 1)) | while read -r _ old; do
+			rm -f "$old" "$dir/.meta/${old##*/}"
+		done
+	fi
 }
 
-distro-clipwatch | while read -r event; do
+while read -r event <&"$wfd"; do
 	if [[ $event == gone ]]; then
-		[[ -f $file ]] && distro-clip restore "$file"
+		if [[ -f $dir/.last ]]; then
+			cur=$(<"$dir/.last")
+			if [[ -n $cur && -f $dir/$cur ]]; then
+				distro-clip restore "$dir/$cur" && skip_set=1
+			fi
+		fi
 		continue
 	fi
-	targets=$(xclip -selection clipboard -t TARGETS -o 2>/dev/null) || continue
+	if ((skip_set)); then
+		skip_set=0
+		continue
+	fi
+	targets=$(timeout 2 xclip -selection clipboard -t TARGETS -o 2>/dev/null) || continue
 	tmp=$(mktemp "$dir/.XXXXXX")
 	if grep -qx 'text/uri-list' <<<"$targets"; then
-		xclip -selection clipboard -t text/uri-list -o 2>/dev/null | tr -d '\r' | grep -v '^#' | grep . >"$tmp"
+		timeout 2 xclip -selection clipboard -t text/uri-list -o 2>/dev/null | tr -d '\r' | grep -v '^#' | grep . >"$tmp"
 		ext=uri
 	elif grep -qx 'x-special/gnome-copied-files' <<<"$targets"; then
-		xclip -selection clipboard -t x-special/gnome-copied-files -o 2>/dev/null | tail -n +2 | grep . >"$tmp"
+		timeout 2 xclip -selection clipboard -t x-special/gnome-copied-files -o 2>/dev/null | tr -d '\r' | tail -n +2 | grep . >"$tmp"
 		ext=uri
-	elif type=$(grep -m1 -xE 'image/(png|jpeg)' <<<"$targets"); then
-		xclip -selection clipboard -t "$type" -o >"$tmp" 2>/dev/null
-		ext=${type#image/}
-	elif grep -qxE 'UTF8_STRING|STRING|TEXT|text/plain(;charset=utf-8)?' <<<"$targets"; then
-		xclip -selection clipboard -o >"$tmp" 2>/dev/null
+	elif grep -qx 'image/png' <<<"$targets"; then
+		timeout 2 xclip -selection clipboard -t image/png -o >"$tmp" 2>/dev/null
+		ext=png
+	elif grep -qx 'image/jpeg' <<<"$targets"; then
+		timeout 2 xclip -selection clipboard -t image/jpeg -o >"$tmp" 2>/dev/null
+		ext=jpeg
+	elif grep -iqxE 'UTF8_STRING|STRING|TEXT|text/plain(; ?charset=utf-8)?' <<<"$targets"; then
+		timeout 2 xclip -selection clipboard -o >"$tmp" 2>/dev/null
 		ext=txt
 	else
 		rm -f "$tmp"
+		tmp=
 		continue
 	fi
 	if [[ ! -s $tmp ]] || { [[ $ext == txt ]] && ! grep -q '[^[:space:]]' "$tmp"; }; then
 		rm -f "$tmp"
+		tmp=
 		continue
 	fi
 	store "$tmp" "$ext"
+	tmp=
 done

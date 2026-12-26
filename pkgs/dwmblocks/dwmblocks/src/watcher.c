@@ -45,25 +45,25 @@ int watcher_init(watcher* const watcher, const block* const blocks,
 int watcher_poll(watcher* watcher, const int timeout_ms) {
     int event_count = poll(watcher->fds, LEN(watcher->fds), timeout_ms);
 
-    // Don't return non-zero status for signal interruptions.
-    if (event_count == -1 && errno != EINTR) {
-        (void)fprintf(stderr, "error: watcher could not poll blocks\n");
-        return 1;
+    if (event_count == -1) {
+        if (errno != EINTR) {
+            (void)fprintf(stderr, "error: watcher could not poll blocks\n");
+            return 1;
+        }
+        watcher->got_signal = false;
+        watcher->active_block_count = 0;
+        return 0;
     }
 
     watcher->got_signal = watcher_fd_is_readable(&watcher->fds[SIGNAL_FD]);
 
-    watcher->active_block_count = event_count - (int)watcher->got_signal;
-    unsigned short i = 0;
-    unsigned short j = 0;
-    while (i < event_count && j < LEN(watcher->active_blocks)) {
+    unsigned short active = 0;
+    for (unsigned short j = 0; j < LEN(watcher->active_blocks); ++j) {
         if (watcher_fd_is_readable(&watcher->fds[j])) {
-            watcher->active_blocks[i] = j;
-            ++i;
+            watcher->active_blocks[active++] = j;
         }
-
-        ++j;
     }
+    watcher->active_block_count = active;
 
     return 0;
 }

@@ -1,5 +1,9 @@
+#define _GNU_SOURCE
 #include "block.h"
 
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -29,7 +33,7 @@ block block_new(const char *const icon, const char *const command,
 }
 
 int block_init(block *const block) {
-    if (pipe(block->pipe) != 0) {
+    if (pipe2(block->pipe, O_CLOEXEC) != 0) {
         (void)fprintf(stderr,
                       "error: could not create a pipe for \"%s\" block\n",
                       block->command);
@@ -69,6 +73,10 @@ int block_execute(block *const block, const uint8_t button) {
         const int write_fd = block->pipe[WRITE_END];
         int status = close(block->pipe[READ_END]);
 
+        sigset_t empty;
+        (void)sigemptyset(&empty);
+        (void)sigprocmask(SIG_SETMASK, &empty, NULL);
+
         if (button != 0) {
             char button_str[4];
             (void)snprintf(button_str, LEN(button_str), "%hhu", button);
@@ -98,13 +106,15 @@ int block_execute(block *const block, const uint8_t button) {
 
         // Exit if command execution failed or if file could not be closed.
         if (pclose(file) != 0) {
-            (void)write(write_fd, &null, sizeof(null));
+            if (write(write_fd, &null, sizeof(null)) < 0)
+                exit(EXIT_FAILURE);
             exit(EXIT_FAILURE);
         }
 
         const size_t output_size =
             truncate_utf8_string(buffer, LEN(buffer), MAX_BLOCK_OUTPUT_LENGTH);
-        (void)write(write_fd, buffer, output_size);
+        if (write(write_fd, buffer, output_size) < 0)
+            exit(EXIT_FAILURE);
 
         exit(EXIT_SUCCESS);
     }
@@ -116,21 +126,32 @@ int block_update(block *const block) {
     char buffer[LEN(block->output)];
 
     const ssize_t bytes_read =
-        read(block->pipe[READ_END], buffer, LEN(buffer));
+        read(block->pipe[READ_END], buffer, LEN(buffer) - 1);
     if (bytes_read == -1) {
+        if (block->fork_pid != -1) {
+            int fork_status = 0;
+            while (waitpid(block->fork_pid, &fork_status, 0) == -1 &&
+                   errno == EINTR) {
+            }
+            block->fork_pid = -1;
+        }
         (void)fprintf(stderr,
                       "error: could not fetch output of \"%s\" block\n",
                       block->command);
         return 2;
     }
+    buffer[bytes_read] = '\0';
 
-    // Collect exit-status of the subprocess to avoid zombification.
     int fork_status = 0;
-    if (waitpid(block->fork_pid, &fork_status, 0) == -1) {
-        (void)fprintf(stderr,
-                      "error: could not obtain exit status for \"%s\" block\n",
-                      block->command);
-        return 2;
+    while (waitpid(block->fork_pid, &fork_status, 0) == -1) {
+        if (errno != EINTR) {
+            block->fork_pid = -1;
+            (void)fprintf(
+                stderr,
+                "error: could not obtain exit status for \"%s\" block\n",
+                block->command);
+            return 2;
+        }
     }
     block->fork_pid = -1;
 
@@ -141,7 +162,7 @@ int block_update(block *const block) {
         return 1;
     }
 
-    (void)strncpy(block->output, buffer, LEN(buffer));
+    (void)memcpy(block->output, buffer, (size_t)bytes_read + 1);
 
     return 0;
 }

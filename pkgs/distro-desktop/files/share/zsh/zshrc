@@ -7,7 +7,14 @@ ZSH_CACHE_DIR=${XDG_CACHE_HOME:-$HOME/.cache}/zsh
 [[ -d $ZSH_CACHE_DIR ]] || mkdir -p "$ZSH_CACHE_DIR"
 
 autoload -Uz compinit vcs_info add-zsh-hook up-line-or-beginning-search down-line-or-beginning-search
-compinit -d "$ZSH_CACHE_DIR/zcompdump"
+() {
+	local -a dump=($ZSH_CACHE_DIR/zcompdump(N.mh-24))
+	if (( $#dump )); then
+		compinit -C -d "$ZSH_CACHE_DIR/zcompdump"
+	else
+		compinit -d "$ZSH_CACHE_DIR/zcompdump"
+	fi
+}
 (( $+commands[dircolors] )) && eval "$(dircolors -b)"
 zstyle ':completion:*' menu select
 zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}'
@@ -38,7 +45,7 @@ _distro_precmd() {
 	print -Pn '\e]0;[%n@%m] (%~)\a'
 }
 _distro_preexec() {
-	print -n -- "\e]0;${1//$'\n'/ }\a"
+	print -rn -- $'\e]0;'${1//$'\n'/ }$'\a'
 }
 add-zsh-hook precmd _distro_precmd
 add-zsh-hook preexec _distro_preexec
@@ -49,14 +56,27 @@ alias ls='ls -A --color=auto'
 alias grep='grep --color=auto'
 
 gcc-switch() { command gcc-switch "$@" && rehash }
-cuda-switch() { command cuda-switch "$@" && source /etc/profile.d/distro.sh && rehash }
+cuda-switch() {
+	command cuda-switch "$@" || return
+	if [[ ${1:-list} == set ]]; then
+		source /etc/profile.d/distro.sh && rehash
+	fi
+}
 ssh() { TERM=xterm-256color command ssh "$@" }
-firefox() { command firefox "$@" >/dev/null 2>&1 &! }
+firefox() {
+	local a
+	for a in "$@"; do
+		case $a in
+		-h|--help|-v|--version) command firefox "$@"; return ;;
+		esac
+	done
+	command firefox "$@" >/dev/null 2>&1 &!
+}
 cd() {
 	if [[ $# -eq 1 && $1 =~ '^\.\.\.+(/.*)?$' ]]; then
 		local d=${1%%/*} p=..
 		repeat $(( ${#d} - 2 )) p+=/..
-		builtin cd $p${1#$d}
+		builtin cd "$p${1#$d}"
 	else
 		builtin cd "$@"
 	fi

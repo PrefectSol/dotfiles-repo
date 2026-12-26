@@ -224,7 +224,7 @@ struct status config_line_handler(void* _config, char* table, char* k,
   if (err.msg != NULL) {
     log_printf("[E] cfg parser, failed to parse [%s.%s] (%s): %s\n", table, k,
                INTROS_TYS_NAMES[this_intros_key->typ], err.msg);
-    log_printf("%s\n%*c^\n", v, err.col);
+    log_printf("%s\n%*s^\n", v, (int)err.col, "");
     return ret;
   }
 

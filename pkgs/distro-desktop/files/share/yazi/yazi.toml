@@ -6,12 +6,14 @@ linemode = "info"
 
 [opener]
 edit = [{ run = "nvim %s", block = true, desc = "nvim", for = "unix" }]
+play = [{ run = "mpv --force-window=yes %s", orphan = true, desc = "mpv", for = "unix" }]
 
 [open]
 prepend_rules = [
 	{ mime = "text/*", use = ["edit", "reveal"] },
-	{ mime = "application/{json,ndjson,x-ndjson,javascript,xml,x-shellscript,toml,yaml,x-yaml}", use = ["edit", "reveal"] },
+	{ mime = "application/{json,ndjson,x-ndjson,javascript,typescript,sql,xml,x-shellscript,toml,yaml,x-yaml,x-empty}", use = ["edit", "reveal"] },
 	{ mime = "inode/{empty,x-empty}", use = ["edit", "reveal"] },
+	{ mime = "{video,audio}/*", use = ["play", "reveal"] },
 ]
 
 [preview]
@@ -22,4 +24,4 @@ image_quality = 90
 
 [plugin]
 prepend_fetchers = [{ url = "*/", run = "dircount", group = "dircount" }]
-prepend_previewers = [{ mime = "image/{png,jpeg,webp,gif,bmp,tiff}", run = "center-image" }]
+prepend_previewers = [{ mime = "image/{png,jpeg,webp,gif,bmp,tiff,avif,jxl,svg+xml,heic}", run = "center-image" }]

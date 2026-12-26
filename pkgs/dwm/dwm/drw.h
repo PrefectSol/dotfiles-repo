@@ -22,6 +22,7 @@ typedef struct {
 	int screen;
 	Window root;
 	Drawable drawable;
+	XftDraw *d;
 	GC gc;
 	Clr *scheme;
 	Fnt *fonts;

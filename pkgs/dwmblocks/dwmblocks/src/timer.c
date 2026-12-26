@@ -53,6 +53,9 @@ int timer_arm(timer *const timer) {
         (void)gettimeofday(&now, NULL);
         it.it_value.tv_sec = timer->tick - 1;
         it.it_value.tv_usec = 1000000 - now.tv_usec;
+        if (it.it_value.tv_usec < 10000) {
+            it.it_value.tv_sec++;
+        }
         if (it.it_value.tv_usec >= 1000000) {
             it.it_value.tv_sec++;
             it.it_value.tv_usec -= 1000000;

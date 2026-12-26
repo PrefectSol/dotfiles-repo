@@ -17,16 +17,14 @@ size_t truncate_utf8_string(char* const buffer, const size_t size,
     size_t char_count = 0;
     size_t i = 0;
     while (char_count < char_limit) {
-        char ch = buffer[i];
+        unsigned char ch = (unsigned char)buffer[i];
         if (ch == '\0') {
             break;
         }
 
         unsigned short skip = 1;
 
-        // Multibyte unicode character.
         if ((ch & UTF8_MULTIBYTE_BIT) != 0) {
-            // Skip continuation bytes.
             ch <<= 1;
             while ((ch & UTF8_MULTIBYTE_BIT) != 0) {
                 ch <<= 1;
@@ -34,8 +32,18 @@ size_t truncate_utf8_string(char* const buffer, const size_t size,
             }
         }
 
-        // Avoid buffer overflow.
         if (i + skip >= size) {
+            break;
+        }
+
+        int truncated = 0;
+        for (unsigned short k = 1; k < skip; ++k) {
+            if (buffer[i + k] == '\0') {
+                truncated = 1;
+                break;
+            }
+        }
+        if (truncated) {
             break;
         }
 

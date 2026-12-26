@@ -10,14 +10,18 @@
 #include "x11.h"
 
 typedef struct {
+#define ICON_LEN(icon, command, interval, signal) + (sizeof(icon) - 1)
 #define STATUS_LENGTH                                                        \
-    ((BLOCK_COUNT * (MEMBER_LENGTH(block, output) - 1) + CLICKABLE_BLOCKS) + \
-     (BLOCK_COUNT - 1 + LEADING_DELIMITER + TRAILING_DELIMITER) *            \
+    ((BLOCK_COUNT * ((MEMBER_LENGTH(block, output) - 1) + CLICKABLE_BLOCKS)) \
+     BLOCKS(ICON_LEN) +                                                      \
+     ((BLOCK_COUNT > 0 ? BLOCK_COUNT - 1 : 0) + LEADING_DELIMITER +          \
+      TRAILING_DELIMITER) *                                                  \
          (LEN(DELIMITER) - 1) +                                              \
      1)
     char current[STATUS_LENGTH];
     char previous[STATUS_LENGTH];
 #undef STATUS_LENGTH
+#undef ICON_LEN
 
     const block* const blocks;
     const unsigned short block_count;

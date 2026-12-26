@@ -56,8 +56,7 @@ int signal_handler_init(signal_handler *const handler) {
         }
     }
 
-    // Create a signal file descriptor for epoll to watch.
-    handler->fd = signalfd(-1, &set, 0);
+    handler->fd = signalfd(-1, &set, SFD_CLOEXEC);
     if (handler->fd == -1) {
         (void)fprintf(stderr,
                       "error: could not create file descriptor for signals\n");

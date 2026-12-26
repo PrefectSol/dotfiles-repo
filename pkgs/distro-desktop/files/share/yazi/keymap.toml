@@ -64,6 +64,7 @@ prepend_keymap = [
 	{ on = [ "б", "ы" ], run = [ "sort size --reverse=no", "linemode size" ] },
 	{ on = [ "б", "Ы" ], run = [ "sort size --reverse=yes", "linemode size" ] },
 	{ on = [ "б", "к" ], run = "sort random --reverse=no" },
+	{ on = [ "g", "d" ], run = "cd ~/downloads" },
 	{ on = [ "п", "р" ], run = "cd ~" },
 	{ on = [ "п", "с" ], run = "cd ~/.config" },
 	{ on = [ "п", "в" ], run = "cd ~/downloads" },

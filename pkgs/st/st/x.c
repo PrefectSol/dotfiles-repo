@@ -1,5 +1,6 @@
 /* See LICENSE for license details. */
 #include <errno.h>
+#include <fcntl.h>
 #include <math.h>
 #include <limits.h>
 #include <locale.h>
@@ -258,7 +259,9 @@ static char *opt_line  = NULL;
 static char *opt_name  = NULL;
 static char *opt_title = NULL;
 
-static uint buttons; /* bit field of pressed buttons */
+static uint buttons;
+static int urlclick;
+static Color defaultbg_opaque;
 
 void
 clipcopy(const Arg *dummy)
@@ -462,6 +465,7 @@ mouseaction(XEvent *e, uint release)
 	    e->xbutton.button == Button1 &&
 	    (match(ControlMask, state) ||
 	     match(ControlMask, state & ~forcemousemod))) {
+		urlclick = 1;
 		followurl(evrow(e), evcol(e));
 		return 1;
 	}
@@ -723,6 +727,10 @@ brelease(XEvent *e)
 		return;
 	}
 
+	if (btn == Button1 && urlclick) {
+		urlclick = 0;
+		return;
+	}
 	if (mouseaction(e, 1))
 		return;
 	if (btn == Button1)
@@ -737,6 +745,8 @@ bmotion(XEvent *e)
 		return;
 	}
 
+	if (urlclick)
+		return;
 	mousesel(e, 0);
 }
 
@@ -808,6 +818,24 @@ xloadcolor(int i, const char *name, Color *ncolor)
 	return XftColorAllocName(xw.dpy, xw.vis, xw.cmap, name, ncolor);
 }
 
+static void
+xapplyalpha(void)
+{
+	defaultbg_opaque = dc.col[defaultbg];
+	if (xw.depth != 32)
+		return;
+	defaultbg_opaque.color.alpha = 0xffff;
+	defaultbg_opaque.pixel |= 0xff000000UL;
+	dc.col[defaultbg].color.red   = (unsigned short)(defaultbg_opaque.color.red   * alpha + 0.5);
+	dc.col[defaultbg].color.green = (unsigned short)(defaultbg_opaque.color.green * alpha + 0.5);
+	dc.col[defaultbg].color.blue  = (unsigned short)(defaultbg_opaque.color.blue  * alpha + 0.5);
+	dc.col[defaultbg].color.alpha = (unsigned short)(0xffff * alpha + 0.5);
+	dc.col[defaultbg].pixel = ((unsigned long)(unsigned char)(0xff * alpha + 0.5) << 24)
+		| ((unsigned long)(unsigned char)(dc.col[defaultbg].color.red   / 257.0 + 0.5) << 16)
+		| ((unsigned long)(unsigned char)(dc.col[defaultbg].color.green / 257.0 + 0.5) << 8)
+		|  (unsigned long)(unsigned char)(dc.col[defaultbg].color.blue  / 257.0 + 0.5);
+}
+
 void
 xloadcols(void)
 {
@@ -831,26 +859,22 @@ xloadcols(void)
 				die("could not allocate color %d\n", i);
 		}
 
-	dc.col[defaultbg].color.red   = (unsigned short)(dc.col[defaultbg].color.red   * alpha + 0.5);
-	dc.col[defaultbg].color.green = (unsigned short)(dc.col[defaultbg].color.green * alpha + 0.5);
-	dc.col[defaultbg].color.blue  = (unsigned short)(dc.col[defaultbg].color.blue  * alpha + 0.5);
-	dc.col[defaultbg].color.alpha = (unsigned short)(0xffff * alpha + 0.5);
-	dc.col[defaultbg].pixel = ((unsigned char)(0xff * alpha + 0.5) << 24)
-		| ((unsigned char)(dc.col[defaultbg].color.red   / 257.0 + 0.5) << 16)
-		| ((unsigned char)(dc.col[defaultbg].color.green / 257.0 + 0.5) << 8)
-		|  (unsigned char)(dc.col[defaultbg].color.blue  / 257.0 + 0.5);
+	xapplyalpha();
 	loaded = 1;
 }
 
 int
 xgetcolor(int x, unsigned char *r, unsigned char *g, unsigned char *b)
 {
+	const Color *c;
+
 	if (!BETWEEN(x, 0, dc.collen - 1))
 		return 1;
 
-	*r = dc.col[x].color.red >> 8;
-	*g = dc.col[x].color.green >> 8;
-	*b = dc.col[x].color.blue >> 8;
+	c = (x == defaultbg) ? &defaultbg_opaque : &dc.col[x];
+	*r = c->color.red >> 8;
+	*g = c->color.green >> 8;
+	*b = c->color.blue >> 8;
 
 	return 0;
 }
@@ -869,16 +893,8 @@ xsetcolorname(int x, const char *name)
 	XftColorFree(xw.dpy, xw.vis, xw.cmap, &dc.col[x]);
 	dc.col[x] = ncolor;
 
-	if (x == defaultbg) {
-		dc.col[defaultbg].color.red   = (unsigned short)(dc.col[defaultbg].color.red   * alpha + 0.5);
-		dc.col[defaultbg].color.green = (unsigned short)(dc.col[defaultbg].color.green * alpha + 0.5);
-		dc.col[defaultbg].color.blue  = (unsigned short)(dc.col[defaultbg].color.blue  * alpha + 0.5);
-		dc.col[defaultbg].color.alpha = (unsigned short)(0xffff * alpha + 0.5);
-		dc.col[defaultbg].pixel = ((unsigned char)(0xff * alpha + 0.5) << 24)
-			| ((unsigned char)(dc.col[defaultbg].color.red   / 257.0 + 0.5) << 16)
-			| ((unsigned char)(dc.col[defaultbg].color.green / 257.0 + 0.5) << 8)
-			|  (unsigned char)(dc.col[defaultbg].color.blue  / 257.0 + 0.5);
-	}
+	if (x == defaultbg)
+		xapplyalpha();
 
 	return 0;
 }
@@ -1100,9 +1116,10 @@ xunloadfont(Font *f)
 void
 xunloadfonts(void)
 {
-	/* Free the loaded fonts in the font cache.  */
-	while (frclen > 0)
-		XftFontClose(xw.dpy, frc[--frclen].font);
+	while (frclen > 0) {
+		if (frc[--frclen].font)
+			XftFontClose(xw.dpy, frc[frclen].font);
+	}
 
 	xunloadfont(&dc.font);
 	xunloadfont(&dc.bfont);
@@ -1155,6 +1172,7 @@ ximdestroy(XIM xim, XPointer client, XPointer call)
 	XRegisterIMInstantiateCallback(xw.dpy, NULL, NULL, NULL,
 	                               ximinstantiate, NULL);
 	XFree(xw.ime.spotlist);
+	xw.ime.spotlist = NULL;
 }
 
 int
@@ -1177,6 +1195,7 @@ xinit(int cols, int rows)
 
 	if (!(xw.dpy = XOpenDisplay(NULL)))
 		die("can't open display\n");
+	fcntl(ConnectionNumber(xw.dpy), F_SETFD, FD_CLOEXEC);
 	xw.scr = XDefaultScreen(xw.dpy);
 
 	root = XRootWindow(xw.dpy, xw.scr);
@@ -1348,33 +1367,29 @@ xmakeglyphfontspecs(XftGlyphFontSpec *specs, const Glyph *glyphs, int len, int x
 			continue;
 		}
 
-		/* Fallback on font cache, search the font cache for match. */
 		for (f = 0; f < frclen; f++) {
+			if (!frc[f].font) {
+				if (frc[f].flags == frcflags && frc[f].unicodep == rune) {
+					glyphidx = 0;
+					break;
+				}
+				continue;
+			}
 			glyphidx = XftCharIndex(xw.dpy, frc[f].font, rune);
-			/* Everything correct. */
 			if (glyphidx && frc[f].flags == frcflags)
 				break;
-			/* We got a default font for a not found glyph. */
 			if (!glyphidx && frc[f].flags == frcflags
 					&& frc[f].unicodep == rune) {
 				break;
 			}
 		}
 
-		/* Nothing was found. Use fontconfig to find matching font. */
 		if (f >= frclen) {
 			if (!font->set)
 				font->set = FcFontSort(0, font->pattern,
 				                       1, 0, &fcres);
 			fcsets[0] = font->set;
 
-			/*
-			 * Nothing was found in the cache. Now use
-			 * some dozen of Fontconfig calls to get the
-			 * font for one single character.
-			 *
-			 * Xft and fontconfig are design failures.
-			 */
 			fcpattern = FcPatternDuplicate(font->pattern);
 			fccharset = FcCharSetCreate();
 
@@ -1387,24 +1402,22 @@ xmakeglyphfontspecs(XftGlyphFontSpec *specs, const Glyph *glyphs, int len, int x
 					FcMatchPattern);
 			FcDefaultSubstitute(fcpattern);
 
-			fontpattern = FcFontSetMatch(0, fcsets, 1,
-					fcpattern, &fcres);
+			fontpattern = font->set ? FcFontSetMatch(0, fcsets, 1,
+					fcpattern, &fcres) : NULL;
 
-			/* Allocate memory for the new cache entry. */
 			if (frclen >= frccap) {
 				frccap += 16;
 				frc = xrealloc(frc, frccap * sizeof(Fontcache));
 			}
 
-			frc[frclen].font = XftFontOpenPattern(xw.dpy,
-					fontpattern);
-			if (!frc[frclen].font)
-				die("XftFontOpenPattern failed seeking fallback font: %s\n",
-					strerror(errno));
+			frc[frclen].font = fontpattern ? XftFontOpenPattern(xw.dpy,
+					fontpattern) : NULL;
+			if (!frc[frclen].font && fontpattern)
+				FcPatternDestroy(fontpattern);
 			frc[frclen].flags = frcflags;
 			frc[frclen].unicodep = rune;
 
-			glyphidx = XftCharIndex(xw.dpy, frc[frclen].font, rune);
+			glyphidx = frc[frclen].font ? XftCharIndex(xw.dpy, frc[frclen].font, rune) : 0;
 
 			f = frclen;
 			frclen++;
@@ -1413,7 +1426,7 @@ xmakeglyphfontspecs(XftGlyphFontSpec *specs, const Glyph *glyphs, int len, int x
 			FcCharSetDestroy(fccharset);
 		}
 
-		specs[numspecs].font = frc[f].font;
+		specs[numspecs].font = frc[f].font ? frc[f].font : font->match;
 		specs[numspecs].glyph = glyphidx;
 		specs[numspecs].x = (short)xp;
 		specs[numspecs].y = (short)yp;
@@ -1467,12 +1480,12 @@ xdrawglyphfontspecs(const XftGlyphFontSpec *specs, Glyph base, int len, int x, i
 
 	if (IS_SET(MODE_REVERSE)) {
 		if (fg == &dc.col[defaultfg]) {
-			fg = &dc.col[defaultbg];
+			fg = &defaultbg_opaque;
 		} else {
 			colfg.red = ~fg->color.red;
 			colfg.green = ~fg->color.green;
 			colfg.blue = ~fg->color.blue;
-			colfg.alpha = fg->color.alpha;
+			colfg.alpha = 0xffff;
 			XftColorAllocValue(xw.dpy, xw.vis, xw.cmap, &colfg,
 					&revfg);
 			fg = &revfg;
@@ -1492,10 +1505,11 @@ xdrawglyphfontspecs(const XftGlyphFontSpec *specs, Glyph base, int len, int x, i
 	}
 
 	if ((base.mode & ATTR_BOLD_FAINT) == ATTR_FAINT) {
-		colfg.red = fg->color.red / 2;
-		colfg.green = fg->color.green / 2;
-		colfg.blue = fg->color.blue / 2;
-		colfg.alpha = fg->color.alpha;
+		const Color *srcfg = (fg == &dc.col[defaultbg]) ? &defaultbg_opaque : fg;
+		colfg.red = srcfg->color.red / 2;
+		colfg.green = srcfg->color.green / 2;
+		colfg.blue = srcfg->color.blue / 2;
+		colfg.alpha = 0xffff;
 		XftColorAllocValue(xw.dpy, xw.vis, xw.cmap, &colfg, &revfg);
 		fg = &revfg;
 	}
@@ -1505,6 +1519,9 @@ xdrawglyphfontspecs(const XftGlyphFontSpec *specs, Glyph base, int len, int x, i
 		fg = bg;
 		bg = temp;
 	}
+
+	if (fg == &dc.col[defaultbg])
+		fg = &defaultbg_opaque;
 
 	if (base.mode & ATTR_BLINK && win.mode & MODE_BLINK)
 		fg = bg;
@@ -1755,7 +1772,7 @@ xfinishdraw(void)
 void
 xximspot(int x, int y)
 {
-	if (xw.ime.xic == NULL)
+	if (xw.ime.xic == NULL || xw.ime.spotlist == NULL)
 		return;
 
 	xw.ime.spot.x = win.hborderpx + x * win.cw;
@@ -1814,6 +1831,8 @@ xseturgency(int add)
 {
 	XWMHints *h = XGetWMHints(xw.dpy, xw.win);
 
+	if (!h)
+		return;
 	MODBIT(h->flags, add, XUrgencyHint);
 	XSetWMHints(xw.dpy, xw.win, h);
 	XFree(h);
@@ -1847,6 +1866,8 @@ focus(XEvent *ev)
 		if (xw.ime.xic)
 			XUnsetICFocus(xw.ime.xic);
 		win.mode &= ~MODE_FOCUSED;
+		urlclick = 0;
+		unhighlighturls();
 		if (IS_SET(MODE_FOCUS))
 			ttywrite("\033[O", 3, 0);
 	}
@@ -1907,7 +1928,8 @@ kpress(XEvent *ev)
 	Shortcut *bp;
 
 	if (ev->type == KeyRelease) {
-		if (XLookupKeysym(e, 0) == XK_Control_L)
+		KeySym rk = XLookupKeysym(e, 0);
+		if (rk == XK_Control_L || rk == XK_Control_R)
 			unhighlighturls();
 		return;
 	}
@@ -1921,7 +1943,7 @@ kpress(XEvent *ev)
 	} else {
 		len = XLookupString(e, buf, sizeof buf, &ksym, NULL);
 	}
-	if (ksym == XK_Control_L)
+	if (ksym == XK_Control_L || ksym == XK_Control_R)
 		highlighturls();
 	/* 1. shortcuts */
 	for (bp = shortcuts; bp < shortcuts + LEN(shortcuts); bp++) {
@@ -1968,6 +1990,8 @@ cmessage(XEvent *e)
 			xseturgency(0);
 		} else if (e->xclient.data.l[1] == XEMBED_FOCUS_OUT) {
 			win.mode &= ~MODE_FOCUSED;
+			urlclick = 0;
+			unhighlighturls();
 		}
 	} else if (e->xclient.data.l[0] == xw.wmdeletewin) {
 		ttyhangup();
@@ -2090,11 +2114,11 @@ run(void)
 void
 usage(void)
 {
-	die("usage: %s [-aiv] [-c class] [-f font] [-g geometry]"
+	die("usage: %s [-aiv] [-A alpha] [-c class] [-f font] [-g geometry]"
 	    " [-n name] [-o file]\n"
 	    "          [-T title] [-t title] [-w windowid]"
 	    " [[-e] command [args ...]]\n"
-	    "       %s [-aiv] [-c class] [-f font] [-g geometry]"
+	    "       %s [-aiv] [-A alpha] [-c class] [-f font] [-g geometry]"
 	    " [-n name] [-o file]\n"
 	    "          [-T title] [-t title] [-w windowid] -l line"
 	    " [stty_args ...]\n", argv0, argv0);
@@ -2111,10 +2135,18 @@ main(int argc, char *argv[])
 	case 'a':
 		allowaltscreen = 0;
 		break;
-	case 'A':
-		alpha = strtof(EARGF(usage()), NULL);
-		LIMIT(alpha, 0.0, 1.0);
+	case 'A': {
+		char *arg = EARGF(usage()), *end;
+		float v;
+
+		errno = 0;
+		v = strtof(arg, &end);
+		if (errno != 0 || end == arg || *end != '\0' || isnan(v))
+			usage();
+		alpha = v;
+		LIMIT(alpha, 0.0f, 1.0f);
 		break;
+	}
 	case 'c':
 		opt_class = EARGF(usage());
 		break;

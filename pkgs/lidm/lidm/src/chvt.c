@@ -32,11 +32,14 @@ int chvt(int n) {
   char c = 0;
   for (size_t i = 0; i < LEN(vterms); i++) {
     int fd = open(vterms[i], O_RDWR);
-    if (fd >= 0 && isatty(fd) && ioctl(fd, KDGKBTYPE, &c) == 0 && c < 3) {
+    if (fd < 0) continue;
+    if (isatty(fd) && ioctl(fd, KDGKBTYPE, &c) == 0 && c < 3) {
       if (ioctl(fd, VT_ACTIVATE, n) < 0 || ioctl(fd, VT_WAITACTIVE, n) < 0) {
+        close(fd);
         (void)fprintf(stderr, "Couldn't activate vt %d\n", n);
         return -1;
       }
+      close(fd);
       return 0;
     }
     close(fd);

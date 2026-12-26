@@ -6,11 +6,13 @@ for dir in "${dirs[@]}"; do
 	files=("$dir"/*.{png,jpg,jpeg})
 	((${#files[@]})) && break
 done
-IFS=$'\n' files=($(printf '%s\n' "${files[@]}" | sort -V))
-
-mons=($(xrandr --listactivemonitors | awk 'NR > 1 { name = $NF; if ($2 ~ /\*/) print "0 " name; else print NR " " name }' | sort -n | cut -d' ' -f2))
 
 ((${#files[@]})) || exec xwallpaper --tile /usr/share/distro/solid.png
+
+mapfile -t files < <(printf '%s\n' "${files[@]}" | sort -V)
+mapfile -t mons < <(xrandr --listactivemonitors | awk 'NR > 1 { name = $NF; if ($2 ~ /\*/) print "0 " name; else print NR " " name }' | sort -n | cut -d' ' -f2)
+
+((${#mons[@]})) || exit 0
 
 args=()
 for i in "${!mons[@]}"; do

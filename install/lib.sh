@@ -21,12 +21,15 @@ add_local_repo() {
 }
 
 install_overlay() {
-	local src=$1 dst=$2 skip=${3:-^$} f
-	(cd "$src" && find . -type f | sed 's|^\./||') | grep -vE "$skip" | while read -r f; do
-		install -Dm644 "$src/$f" "$dst/$f"
+	local src=$1 dst=$2 skip=${3:-^$} f mode
+	(cd "$src" && find . -type f | sed 's|^\./||') | grep -vE "$skip" | while IFS= read -r f; do
+		mode=644
+		case $f in
+		etc/grub.d/41_power) mode=755 ;;
+		etc/sudoers.d/*) mode=440 ;;
+		esac
+		install -Dm"$mode" "$src/$f" "$dst/$f"
 	done
-	[[ -f $dst/etc/grub.d/41_power ]] && chmod 755 "$dst/etc/grub.d/41_power"
-	chmod 440 "$dst/etc/sudoers.d/10-wheel"
 }
 
 gen_locales() {
@@ -45,22 +48,25 @@ retry() {
 }
 
 install_yay() {
-	local user=$1 tmp
+	local user=$1 tmp rc=0
 	command -v yay >/dev/null && return
 	tmp=$(sudo -u "$user" mktemp -d)
-	retry sudo -u "$user" bash -c "rm -rf $tmp/yay && git clone -q https://aur.archlinux.org/yay-bin.git $tmp/yay && cd $tmp/yay && git checkout -q $YAY_COMMIT && makepkg -si --noconfirm"
+	retry sudo -u "$user" bash -c 'rm -rf "$1/yay" && git clone -q https://aur.archlinux.org/yay-bin.git "$1/yay" && cd "$1/yay" && git checkout -q "$2" && makepkg -si --noconfirm' _ "$tmp" "$YAY_COMMIT" || rc=$?
 	rm -rf "$tmp"
+	return "$rc"
 }
 
 install_nvidia() {
 	local user=$1 d n id=0 kernels pkgs old
 	for d in /sys/bus/pci/devices/*; do
+		[[ -r $d/vendor && -r $d/class && -r $d/device ]] || continue
 		[[ $(<"$d/vendor") == 0x10de && $(<"$d/class") == 0x03* ]] || continue
 		n=$(($(<"$d/device")))
 		((n <= id)) || id=$n
 	done
 	((id)) || return 0
-	mapfile -t kernels < <(cat /usr/lib/modules/*/pkgbase | sort -u)
+	mapfile -t kernels < <(shopt -s nullglob; f=(/usr/lib/modules/*/pkgbase); ((${#f[@]})) && cat "${f[@]}" | sort -u)
+	((${#kernels[@]})) || return 0
 	if ((id >= 0x1e00)); then
 		if printf '%s\n' "${kernels[@]}" | grep -qvxE 'linux|linux-lts'; then
 			pkgs=(nvidia-open-dkms "${kernels[@]/%/-headers}")
@@ -74,33 +80,39 @@ install_nvidia() {
 		log "nvidia card $(printf '%04x' "$id") is not supported by current drivers, skipped"
 		return 0
 	fi
-	old=$(pacman -Qq nvidia-open nvidia-open-lts nvidia-open-dkms nvidia-utils nvidia-settings \
+	mapfile -t old < <(pacman -Qq nvidia-open nvidia-open-lts nvidia-open-dkms nvidia-utils nvidia-settings \
 		nvidia-580xx-dkms nvidia-580xx-utils nvidia-580xx-settings 2>/dev/null | grep -vxFf <(printf '%s\n' "${pkgs[@]}") || true)
-	[[ -z $old ]] || pacman -Rdd --noconfirm $old
+	((${#old[@]})) && pacman -Rdd --noconfirm "${old[@]}"
 	if ((id >= 0x1e00)); then
 		retry pacman -S --noconfirm --needed "${pkgs[@]}"
 	else
 		retry sudo -u "$user" yay -S --noconfirm --needed "${pkgs[@]}"
 	fi
+	mkdir -p /etc/mkinitcpio.conf.d
 	echo 'MODULES+=(nvidia nvidia_modeset nvidia_uvm nvidia_drm)' > /etc/mkinitcpio.conf.d/nvidia.conf
 }
 
 install_miniforge() {
-	local user=$1
+	local user=$1 group
 	[[ -d /opt/conda ]] && return
-	local url=https://github.com/conda-forge/miniforge/releases/download/$MINIFORGE_VERSION/Miniforge3-$MINIFORGE_VERSION-Linux-x86_64.sh
-	retry curl -fsSL -o /tmp/miniforge.sh "$url"
-	retry curl -fsSL -o /tmp/miniforge.sha256 "$url.sha256"
-	[[ $(sha256sum /tmp/miniforge.sh | cut -d' ' -f1) == $(cut -d' ' -f1 /tmp/miniforge.sha256) ]] || die "miniforge checksum mismatch"
-	bash /tmp/miniforge.sh -b -p /opt/conda
-	rm -f /tmp/miniforge.sh /tmp/miniforge.sha256
+	group=$(id -gn "$user")
+	(
+		tmp=$(mktemp -d)
+		trap 'rm -rf "$tmp"' EXIT
+		url=https://github.com/conda-forge/miniforge/releases/download/$MINIFORGE_VERSION/Miniforge3-$MINIFORGE_VERSION-Linux-x86_64.sh
+		retry curl -fsSL -o "$tmp/miniforge.sh" "$url"
+		retry curl -fsSL -o "$tmp/miniforge.sha256" "$url.sha256"
+		[[ $(sha256sum "$tmp/miniforge.sh" | cut -d' ' -f1) == $(cut -d' ' -f1 "$tmp/miniforge.sha256") ]] || die "miniforge checksum mismatch"
+		bash "$tmp/miniforge.sh" -b -p /opt/conda
+	)
 	printf 'auto_activate_base: false\nchangeps1: false\n' > /opt/conda/.condarc
-	chown -R "$user:$user" /opt/conda
+	chown -R "$user:$group" /opt/conda
 }
 
 enable_services() {
 	systemctl enable NetworkManager systemd-timesyncd fstrim.timer reflector.timer paccache.timer vtrgb earlyoom
 	systemctl --global enable ssh-agent.socket
+	[[ -f /usr/lib/systemd/user/distro-click.service ]] && systemctl --global enable distro-click.service
 	if pacman -Q lidm &>/dev/null; then
 		systemctl disable display-manager.service 2>/dev/null || true
 		systemctl disable getty@tty1

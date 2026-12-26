@@ -1,7 +1,9 @@
 #!/bin/bash
 set -euo pipefail
+shopt -s nullglob
 shim=${XDG_DATA_HOME:-$HOME/.local/share}/distro/gcc/bin
-tools=(gcc g++ cc c++ cpp gcov gcc-ar gcc-nm gcc-ranlib)
+tools=(gcc g++ cpp gcov gcc-ar gcc-nm gcc-ranlib)
+[[ -x /usr/bin/gcc ]] || { echo "gcc is not installed" >&2; exit 1; }
 base=$(/usr/bin/gcc -dumpversion)
 base=${base%%.*}
 
@@ -10,7 +12,9 @@ versions() {
 		echo "$base"
 		for f in /usr/bin/gcc-[0-9]*; do
 			v=${f##*-}
-			[[ $v =~ ^[0-9]+$ ]] && echo "$v"
+			if [[ $v =~ ^[0-9]+$ ]]; then
+				echo "$v"
+			fi
 		done
 	} | sort -nu
 }
@@ -28,21 +32,33 @@ current() {
 case ${1:-list} in
 list)
 	cur=$(current)
-	for v in $(versions); do
+	mapfile -t vers < <(versions)
+	for v in "${vers[@]}"; do
 		bin=/usr/bin/gcc-$v
-		[[ $v == "$base" ]] && bin=/usr/bin/gcc
+		if [[ $v == "$base" ]]; then
+			bin=/usr/bin/gcc
+		fi
 		printf ' %s %s (%s)\n' "$([[ $v == "$cur" ]] && echo '*' || echo ' ')" "$v" "$("$bin" -dumpfullversion)"
 	done
 	;;
 set)
 	v=${2:-}
+	[[ -n $v ]] || { echo "usage: gcc-switch [list | set VERSION]" >&2; exit 1; }
 	versions | grep -qx "$v" || { echo "gcc $v is not installed, see: gcc-switch list" >&2; exit 1; }
 	rm -rf "$shim"
 	if [[ $v != "$base" ]]; then
 		mkdir -p "$shim"
 		for t in "${tools[@]}"; do
-			[[ -x /usr/bin/$t-$v ]] && ln -s "/usr/bin/$t-$v" "$shim/$t"
+			if [[ -x /usr/bin/$t-$v ]]; then
+				ln -s "/usr/bin/$t-$v" "$shim/$t"
+			fi
 		done
+		if [[ -x /usr/bin/gcc-$v ]]; then
+			ln -s "/usr/bin/gcc-$v" "$shim/cc"
+		fi
+		if [[ -x /usr/bin/g++-$v ]]; then
+			ln -s "/usr/bin/g++-$v" "$shim/c++"
+		fi
 	fi
 	echo "gcc $v ($(PATH=$shim:$PATH gcc -dumpfullversion))"
 	;;
